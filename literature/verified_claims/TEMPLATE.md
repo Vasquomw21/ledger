@@ -26,6 +26,11 @@ tool, grepping for the specific content, and reading the surrounding context to
 confirm the attribution is faithful.
 
 **Rules:**
+- One ledger per document, named `<key>.md`, where the key is the first author's surname
+  and the year in lower case (`smith_2020.md`; `smith_2020b.md` for a second 2020 paper),
+  using only letters, digits, `_` and `-`. The key is how prose cites it:
+  `[@smith_2020:<slug>]`. A file named otherwise is not read as a ledger, and two ledgers
+  naming the same DOI, PMCID, URL or source file block every commit.
 - Every entry must contain a DIRECT QUOTE from the paper (in blockquote).
 - The quote must be locatable by grepping the downloaded file.
 - "Location" = the heading/section (HTML) or page number (PDF) where the quote appears.
@@ -46,11 +51,9 @@ confirm the attribution is faithful.
 **Location:** Section X / Page Y / Results paragraph Z
 **Grep command used:** `Grep pattern="<pattern>" path="literature/<file>"`
 
-<!-- Prose references a specific claim as `(Author YEAR #<stable-slug>)`. PREFER a
-stable **ID:** slug (as above) over the bare ordinal: ordinals (#c1, #c2, … in
-`## Claim N` order) silently re-point if you insert or reorder claims, whereas an
-**ID:** slug stays bound to its claim. Both resolve; the gate honours
-`claim_ids:` in ledger.config.md. -->
+<!-- Prose cites a claim as `[@<this file's key>:<stable-slug>]`, the slug being the
+claim's **ID:** (as above). A claim without an **ID:** cannot be cited: its position
+(c1, c2, …) would re-point if claims were inserted or reordered. -->
 
 <!-- OPTIONAL — **Locus:** (coordinate addressing, the units_layer gate). When the
 source has a committed unit manifest (literature/units/<key>.units.json, emitted by
@@ -67,7 +70,7 @@ spec/EXTRACTION.md §Coordinate addressing; **Location:** stays free-text. -->
 a typed relationship to another claim, anywhere in the corpus, addressed as
 <ledger_key>:<slug> (a bare <slug> means a claim in THIS ledger):
 
-  **Rebuts:** segreto_2021:fcs-implies-engineering (grounded by #fcs-not-expected)
+  **Rebuts:** mwangi_2021:levels-rising (grounded by #gauge-drift)
 
 Edge types: supports · rebuts · depends-on · refines · qualifies · restates ·
 duplicate-of · supersedes. The `(grounded by #<slug>)` clause is MANDATORY and must
@@ -88,9 +91,9 @@ content/assessments/_records/<id>.assess.json, written by tools/assess_record.py
 (sealed + grounded + bound to the subject claim's body, exactly like a verification
 run-record). The marker references its record with `[rec: <id>]`:
 
-  **Assess-rhetorical:** "irrefutably show" — overstates the evidence (grounded by #fcs) [rec: fcs-rhetoric]
-  **Correlated-with:** segreto_2021:rarity (grounded by #fcs) [shared rarity premise]
-  **Crux-of:** fcs-engineering (grounded by #fcs) [if-resolved: settles Q1]
+  **Assess-rhetorical:** "irrefutably show" — overstates the evidence (grounded by #gauge-drift) [rec: gauge-rhetoric]
+  **Correlated-with:** haddad_2020:tidal-phase (grounded by #gauge-drift) [shared gauge network]
+  **Crux-of:** levels-rising (grounded by #gauge-drift) [if-resolved: settles Q1]
   **Status:** settled | performed-settling   (performed-settling MUST name an open **Crux-of:**)
 
 check_assessment.py attests each record is sealed (record_sha256), its grounding

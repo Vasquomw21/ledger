@@ -3,15 +3,13 @@
 # gate with an EMPTY graph — citing many claims while never recording a single edge,
 # Addresses link, or assessment. This gate,
 # OFF by default, asks of a configured project: does each claim a piece of prose
-# actually leans on (a cite carrying a #claim ref) have at least one role in the
+# actually leans on (a citation token [@key:slug]) have at least one role in the
 # argument graph? A claim is "situated" if it is the source (grounding) or target
 # of an edge, opts into a sub-question (**Addresses:**), or is the subject/grounding
 # of a judgement record. A used claim with NONE of these is logged.
 #
-# Scope is deliberate: only CLAIM-level cites (Author YEAR #slug) are checked —
-# bare cites are about a paper, not a claim — so coverage pairs naturally with
-# claim_ids: required (which a configured project already adopts). The pristine
-# invariant holds: default off, and with no gated prose there is nothing to check.
+# Every token names a claim, so every token is checked. The pristine invariant
+# holds: default off, and with no gated prose there is nothing to check.
 # INPUTS : gated prose under content/ (gated_paths:); literature/verified_claims/;
 #          content/assessments/_records/; graph_coverage: in config.
 # OUTPUTS: [INFO]/[WARNING]/[ERROR]; exit 0 = ok or posture off/warn; 1 = a gap
@@ -23,9 +21,14 @@ import argparse
 import sys
 from pathlib import Path
 
-from check_citations import (extract_citations, gated_prefixes, is_gated,
-                             citation_aliases, ledger_path_for, parse_config)
+from check_citations import gated_files, gated_prefixes, parse_config, token_ledger
 import claim_graph as cg
+import re
+from citation_tokens import find_tokens
+from ledger_md import declared_claim
+
+# Read from the block's marker lines only, so a field inside code or a comment is no role.
+_ADDRESSES_RE = re.compile(r"^\*\*Addresses:\*\*\s*\S", re.IGNORECASE)
 from assess_record import ASSESS_DIR, RECORDS_DIR_NAME
 from check_assessment import load_records
 
@@ -57,60 +60,50 @@ def situated_nodes(claims_dir: Path, assess_dir: Path) -> set[str]:
     (target or grounding/source), or a judgement record's subject/grounding."""
     nodes: set[str] = set()
     for edge in cg.iter_edges(claims_dir):
-        nodes.add(edge.target.render(edge.originating_key))
+        nodes.add(cg.canonical(edge.target, edge.originating_key, claims_dir))
         if edge.grounding:
-            nodes.add(f"{edge.originating_key}:{edge.grounding}")
+            nodes.add(cg.canonical(cg.Address(None, edge.grounding), edge.originating_key,
+                                   claims_dir))
     for _stem, record, _err in load_records(assess_dir / RECORDS_DIR_NAME):
         if record is None:
             continue
-        nodes.add(str(record.get("subject", "")).lower())
+        subj = cg.parse_address(str(record.get("subject", "")))
+        nodes.add(cg.canonical(subj, subj.key or "", claims_dir))
         for g in record.get("grounding", []):
-            nodes.add(str(g).lower())
+            nodes.add(cg.canonical(cg.parse_address(str(g)), subj.key or "", claims_dir))
     return {n for n in nodes if n}
 
 
 def gated_prose(content_dir: Path, prefixes: list[str]) -> list[tuple[str, str]]:
-    """(path, text) for each gated .md note under content_dir."""
-    if not content_dir.is_dir():
-        return []
+    """(path, text) for each gated prose file in the project content_dir belongs to,
+    gated prose outside content/ included."""
     out: list[tuple[str, str]] = []
-    for md in sorted(content_dir.rglob("*.md")):
-        if is_gated(str(md.resolve()), prefixes):
-            out.append((str(md), md.read_text(encoding="utf-8", errors="ignore")))
+    for md in gated_files(prefixes, content_dir.parent):
+        out.append((str(md), md.read_text(encoding="utf-8", errors="ignore")))
     return out
 
 
 def coverage_problems(claims_dir: Path, content_dir: Path,
-                      prefixes: list[str], assess_dir: Path,
-                      citation_aliases: dict[str, str] | None = None) -> list[str]:
-    """Cited claims (a #claim ref) that resolve but have no role in the graph."""
+                      prefixes: list[str], assess_dir: Path) -> list[str]:
+    """Claims a citation token names that resolve but have no role in the graph."""
     situated = situated_nodes(claims_dir, assess_dir)
     seen: set[str] = set()
     problems: list[str] = []
     for path, text in gated_prose(content_dir, prefixes):
-        for author, year, claim_id in extract_citations(text):
-            if claim_id is None:
-                continue                      # bare cite: about the paper, not a claim
-            # Two unrelated kinds of alias meet here: a CITE -> ledger map (project-wide,
-            # constant) and the addresses of one CLAIM (per cite). They were both called
-            # `aliases`, so the second silently replaced the first after the first
-            # resolved cite — every later aliased cite then hit a set with no .get().
-            ledger = ledger_path_for(claims_dir, author, year, citation_aliases)
+        for token in find_tokens(text):
+            ledger = token_ledger(claims_dir, token.key)
             if ledger is None:
                 continue                      # missing ledger is check_citations' job
-            claim_ids = cg.claim_aliases(ledger, claim_id)
-            if not claim_ids:
-                continue                      # bad #ref is check_citations Layer 2b's job
-            key = ledger.stem.lower()
-            nodes = {f"{key}:{a}" for a in claim_ids}
-            block = cg.claim_body(ledger, claim_id) or ""
-            if nodes & situated or "**Addresses:**" in block:
+            block, _why = declared_claim(ledger, token.slug)
+            if block is None:
+                continue                      # an unresolved claim is check_citations' job
+            res = cg.resolve(cg.Address(token.key, token.slug), token.key, claims_dir)
+            if res.canonical in situated or block.field(_ADDRESSES_RE):
                 continue
-            marker = f"{key}:{claim_id}"
-            if marker in seen:
+            if token.address in seen:
                 continue
-            seen.add(marker)
-            problems.append(f"{path}: ({author} {year} #{claim_id}) is cited but the "
+            seen.add(token.address)
+            problems.append(f"{path}:{token.line}: [@{token.address}] is cited but the "
                             "claim has no graph role (no edge, **Addresses:**, or "
                             "assessment) — situate it or drop the dependence on it")
     return problems
@@ -134,8 +127,7 @@ def main() -> int:
         return 0
 
     problems = coverage_problems(Path(args.claims_dir), Path(args.content_dir),
-                                 gated_prefixes(config), Path(args.assess_dir),
-                                 citation_aliases(config))
+                                 gated_prefixes(config), Path(args.assess_dir))
     if not problems:
         log_info("coverage ok — every cited claim has a role in the argument graph.")
         return 0

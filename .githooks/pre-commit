@@ -50,6 +50,39 @@ cd "$REPO_ROOT"
 
 fail=0
 
+# --- 0. The gates read the working tree, and git commits the index. Any file git does
+#        not ignore must be the same in both — modified, deleted or new — or a passing
+#        check vouches for bytes that are not the ones being committed. The gates read
+#        many inputs (prose, ledgers, records, unit manifests, signers, config), so the
+#        whole tree is compared rather than a list that can fall behind them. ---
+# Ignored files are outside it, except where a gate takes evidence or policy from them
+# (an ignored ledger could satisfy a citation the commit never carries): ledger_doctor
+# asks git for those and fails on any but the local corpus and caches. The status
+# reaches the filter through a pipe, never a temporary file, so the check cannot
+# silently read nothing.
+not_in_index() {
+  while IFS= read -r line; do
+    case "$line" in
+      "??"*|?[!\ ]*) printf '%s\n' "$line" ;;
+    esac
+  done
+}
+status="$(git status --porcelain --untracked-files=all)"
+unstaged="$(printf '%s\n' "$status" | not_in_index | sort -u)"
+if [ -n "$unstaged" ]; then
+  echo "[pre-commit] BLOCKED: the working tree differs from what is staged, so the checks" >&2
+  echo "             would not read what you are committing:" >&2
+  printf '%s\n' "$unstaged" | sed 's/^/               /' >&2
+  echo "             Stage them (git add), ignore them, or set the changes aside, then" >&2
+  echo "             commit again." >&2
+  exit 1
+fi
+if ! python3 tools/ledger_doctor.py --check-ignored; then
+  echo "[pre-commit] BLOCKED: the checks could not establish that they read only what the" >&2
+  echo "             commit carries (see above). Fix each item, then commit again." >&2
+  exit 1
+fi
+
 # --- 1. Quote verification (local; needs the git-ignored corpus) ---
 # A pristine kit and a 'warn' project may legitimately have no corpus yet, so
 # the absent-extracts case warns and skips. But a CONFIGURED (strict) project
@@ -82,13 +115,11 @@ fi
 
 # --- 2. Citation coverage (paper + ledger per prose cite; Layer 1 auto-skips
 #        with a warning when the git-ignored corpus is absent) ---
-if [ -d content ]; then
-  echo "[pre-commit] checking citation coverage (paper + ledger per cite)..."
-  if ! python3 tools/check_citations.py content; then
-    echo "[pre-commit] BLOCKED: a prose citation has no paper/ledger (see above)." >&2
-    echo "             Quote-first: fetch the paper, write the verified_claims ledger, then cite." >&2
-    fail=1
-  fi
+echo "[pre-commit] checking citation coverage (paper + ledger per cite)..."
+if ! python3 tools/check_citations.py content; then
+  echo "[pre-commit] BLOCKED: a prose citation has no paper/ledger (see above)." >&2
+  echo "             Quote-first: fetch the paper, write the verified_claims ledger, then cite." >&2
+  fail=1
 fi
 
 # --- 3. Provenance attestation (corpus-less complement to step 1: every

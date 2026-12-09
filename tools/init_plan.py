@@ -12,7 +12,7 @@ from pathlib import PurePosixPath
 from string import ascii_uppercase
 
 import config_edit
-from check_citations import gated_prefixes
+from check_citations import OPTIONAL_GATED, entry_parts, gated_prefixes, names_no_entry
 from ledger_doctor import (REQUIRED, SKIN_EMPTY_MARKER, is_placeholder,
                            skin_text_is_empty)
 
@@ -26,9 +26,10 @@ EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 RULE_LINE_RE = re.compile(r"^\s*-\s*\*\*(?P<code>[A-Za-z]+\d*)\*\*\s*(?P<body>.+)$")
 
-# The kit ships one worked example from another project immediately above the sentinel. It
-# reads as illustration while the skin is a draft, but nothing marks it as someone else's
-# once the skin is confirmed — so materialising a real skin takes the whole block out.
+# A skin copied from an earlier kit carries a worked example from another project
+# immediately above the sentinel. It reads as illustration while the skin is a draft, but
+# nothing marks it as someone else's once the skin is confirmed — so materialising a real
+# skin takes the whole block out.
 WORKED_EXAMPLE_RE = re.compile(r"^\s*Worked example\b", re.IGNORECASE)
 
 # Substitutes for a rule that carry no rule. Matched against the whole answer, so a real
@@ -86,10 +87,10 @@ def _example_block_end(lines: list[str], start: int) -> int:
 
 
 def strip_worked_example(text: str) -> str:
-    """The skin without the kit's worked-example block.
+    """The skin without its worked-example block, if it has one.
 
-    Only ever applied to a skin the kernel calls empty, so the block removed is the one
-    the kit ships: a skin carrying rules of its own is never re-rendered."""
+    Only ever applied to a skin the kernel calls empty, so the block removed is an
+    earlier kit's example: a skin carrying rules of its own is never re-rendered."""
     lines = text.split("\n")
     out: list[str] = []
     index = 0
@@ -109,10 +110,10 @@ def strip_worked_example(text: str) -> str:
 
 def rule_code(project_name: str, skin_text: str = "") -> str:
     """The letter this subject's rule codes carry (**L1**, **E1**): the first letter of
-    its name, as the worked cases do.
+    its name.
 
     A letter used by a rule the skin RETAINS is passed over, so a reference to a code
-    names one rule. The kit's worked example does not reserve anything — it is removed
+    names one rule. A worked example does not reserve anything — it is removed
     when the skin is materialised, leaving a water_policy subject free to use W."""
     taken = {match.group("code")[0].upper()
              for match in map(RULE_LINE_RE.match,
@@ -124,8 +125,8 @@ def rule_code(project_name: str, skin_text: str = "") -> str:
 
 
 def example_rules(skin_text: str) -> set[str]:
-    """The rule bodies already in the skin, normalised. The kit ships one worked example
-    from another project, which is the only rules prose to hand and so the likeliest
+    """The rule bodies already in the skin, normalised. In an empty skin these are a
+    worked example from another project, the only rules prose to hand and so the likeliest
     thing to be pasted back in as this subject's rules."""
     return {_normalise(match.group("body"))
             for match in map(RULE_LINE_RE.match, skin_text.split("\n")) if match}
@@ -173,7 +174,7 @@ def rule_problems(rules: list[str], skin_text: str) -> list[str]:
             found.append(f"{rule.strip()!r} is a placeholder, not a rule. Give a real "
                          f"one, or give none and leave the skin a draft.")
         elif text in shipped:
-            found.append(f"{rule.strip()!r} is the worked example the kit ships, not a "
+            found.append(f"{rule.strip()!r} is the skin's worked example, not a "
                          f"rule for this subject.")
     return found
 
@@ -201,12 +202,12 @@ def config_updates(answers: dict[str, str], *,
 
 
 def render_skin(skin_text: str, subject: str, rules: list[str], code: str) -> str:
-    """The skin with this subject's rules in place of the sentinel, and the kit's worked
+    """The skin with this subject's rules in place of the sentinel, and any worked
     example gone.
 
-    The shared explanatory preamble is preserved byte-for-byte. The example is not: a
+    The shared explanatory preamble is preserved byte-for-byte. An example is not: a
     confirmed skin offers nothing to tell another project's rules from this one's, so
-    leaving them behind would hand the writing skill five rules nobody here chose."""
+    leaving them behind would hand the writing skill rules nobody here chose."""
     block = [f"Subject rules — {subject}:"]
     block += [f"- **{code}{n}** {rule.strip()}" for n, rule in enumerate(rules, 1)]
 
@@ -250,6 +251,8 @@ def _escape_reason(path_str: str) -> str | None:
         return "is absolute"
     if ".." in path.parts:
         return "climbs out of the project with '..'"
+    if entry_parts(text) is None:
+        return "is not a plain path from the project root (no '.' part)"
     return None
 
 
@@ -262,11 +265,16 @@ def path_problems(config_text: str) -> list[str]:
     root. Passing here is not evidence that a path stays inside."""
     config = _values(config_text)
     found = []
+    if raw := names_no_entry(config):
+        found.append(f"gated_paths {raw!r} names no entry; write `none` to gate nothing.")
     for prefix in gated_prefixes(config):
         reason = _escape_reason(prefix)
         if reason:
             found.append(f"gated_paths entry {prefix.strip()!r} {reason}. init will not "
-                         f"create or gate a path outside the project.")
+                         f"create or gate it.")
+        elif "verified_claims" in (p.casefold() for p in PurePosixPath(prefix.strip()).parts):
+            found.append(f"gated_paths entry {prefix.strip()!r} names verified_claims/; "
+                         f"ledgers are never gated prose.")
     skin = config.get("skin_rules_file", "").strip()
     if skin and not is_placeholder(skin):
         reason = _escape_reason(skin)
@@ -284,8 +292,10 @@ def dirs_to_ensure(config_text: str) -> list[str]:
     Only the entries written as directories: a gated_paths entry may name a single file,
     and nothing here can tell which. An escaping path is dropped as well as reported, so
     a caller that ignores path_problems still cannot be handed one."""
+    optional = {p.strip("/").casefold() for p in OPTIONAL_GATED}
     dirs = [prefix for prefix in gated_prefixes(_values(config_text))
-            if prefix.endswith("/") and not _escape_reason(prefix)]
+            if prefix.endswith("/") and not _escape_reason(prefix)
+            and prefix.strip("/").casefold() not in optional]
     skin = declared_skin_file(config_text)
     if not _escape_reason(skin):
         parent = str(PurePosixPath(skin).parent)

@@ -3,7 +3,8 @@
 # write-time half). For every ledger claim that carries a **Locus:**, it attests
 # corpus-free that: (1) the locus resolves to a unit in the committed manifest
 # literature/units/<key>.units.json; (2) the claim's quote is found
-# WITHIN that unit's text (norm-substring, the quote check's normalisation);
+# WITHIN that unit's text, whole and contiguous, under the quote check's matching
+# rules, numbers included (verify_quotes.quote_in_text);
 # (3) the manifest's seal is internally consistent and its source_sha256
 # matches the ledger's stamp (three-way bind raw<->manifest<->ledger).
 #
@@ -26,12 +27,14 @@ import sys
 from pathlib import Path
 
 from check_citations import parse_config
-from enumerate_units import manifest_digest
+from enumerate_units import HTML_ADDRESSING, manifest_digest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "literature"))
 sys.path.insert(0, str(REPO_ROOT / "tools"))
-from verify_quotes import norm, quote_text, read_frontmatter  # noqa: E402
+from html_render import RENDER_VERSION  # noqa: E402
+from verify_quotes import (ledger_paths, markup_problems, quote_in_text,  # noqa: E402
+                           quote_text, read_frontmatter)
 from ledger_md import claim_blocks  # noqa: E402
 
 CLAIMS_DIR = REPO_ROOT / "literature" / "verified_claims"
@@ -58,24 +61,26 @@ def units_mode(config: dict[str, str]) -> str:
     return raw if raw in ("off", "warn", "required") else "off"
 
 
-def _block_quote(block: str) -> str | None:
-    """First quotation in a claim block (see verify_quotes.quote_text), or None."""
-    for line in block.splitlines():
-        s = line.lstrip()
-        if not s.startswith(">"):
-            continue
-        quote = quote_text(s[1:])
+def _block_quote(quote_lines: tuple[str, ...]) -> str | None:
+    """First quotation among a claim block's eligible quote lines (the ones the
+    quote check reads; see verify_quotes.quote_text), or None."""
+    for line in quote_lines:
+        quote = quote_text(line[1:])
         if quote is not None:
             return quote
     return None
 
 
 def claim_loci(ledger_path: Path) -> list[tuple[str, str | None]]:
-    """[(locus, quote)] for each claim block carrying a **Locus:**."""
+    """[(locus, quote)] for each claim block carrying a **Locus:**. A ledger with
+    markup no reader can place (markup_problems) yields no quote to bind."""
+    unreadable = bool(markup_problems(
+        Path(ledger_path).read_text(encoding="utf-8").splitlines()))
     out: list[tuple[str, str | None]] = []
     for block in claim_blocks(ledger_path):
         if (m := block.field(LOCUS_RE)):
-            out.append((m.group(1).lower(), _block_quote(block.text)))
+            quote = None if unreadable else _block_quote(block.quote_lines)
+            out.append((m.group(1).lower(), quote))
     return out
 
 
@@ -99,9 +104,7 @@ def unit_problems(claims_dir: Path, units_dir: Path) -> tuple[list[str], list[st
     ever a warning. A ledger with no **Locus:** is simply not yet on the grid."""
     hard: list[str] = []
     soft: list[str] = []
-    for ledger in sorted(claims_dir.glob("*.md")):
-        if ledger.stem == "TEMPLATE":
-            continue
+    for ledger in ledger_paths(claims_dir):
         loci = claim_loci(ledger)
         if not loci:
             continue
@@ -119,14 +122,23 @@ def unit_problems(claims_dir: Path, units_dir: Path) -> tuple[list[str], list[st
             if stamp and manifest.get("source_sha256") and stamp != manifest["source_sha256"]:
                 problems.append(f"{key}: manifest source_sha256 != ledger stamp "
                                 "(manifest enumerated from different bytes)")
-            for locus, quote in loci:
+            # Unit text laid out by another renderer is not text this kit produces, so
+            # no quote is checked against it.
+            stale = (manifest.get("addressing") == HTML_ADDRESSING
+                     and manifest.get("render_version") != RENDER_VERSION)
+            if stale:
+                problems.append(f"{key}: manifest made by an older HTML renderer "
+                                f"(render_version {manifest.get('render_version') or 'absent'}"
+                                f", current {RENDER_VERSION}) — re-enumerate with the current "
+                                "kit (enumerate_units.py)")
+            for locus, quote in ([] if stale else loci):
                 if locus not in by_locus:
                     problems.append(f"{key}: **Locus:** {locus} not in manifest")
                     continue
                 if quote is None:
                     problems.append(f"{key}: claim at {locus} has no quote to bind")
                     continue
-                if norm(quote) not in norm(by_locus[locus]):
+                if not quote_in_text(quote, by_locus[locus]):
                     problems.append(f"{key}: quote at {locus} is not a span within that unit")
         bucket.extend(problems)
     return hard, soft

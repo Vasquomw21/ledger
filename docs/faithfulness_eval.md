@@ -9,9 +9,9 @@ lists every supports/rebuts edge and a human or agent files dispute records, but
 out the other end).
 
 This harness puts a number on that second half, the way [`repro.py`](../tools/repro.py) put one on
-extraction determinism: a small, **class-balanced, hand-labelled benchmark** of real
-(quote → asserted inference) pairs, plus a scorer that runs a *blind* detector over it and
-reports its confusion matrix and rates.
+extraction determinism. It accepts a **class-balanced, hand-labelled benchmark** of
+(quote → asserted inference) pairs that you supply, gives a detector a *blind* view of it, and
+scores the detector's verdicts: a confusion matrix and rates.
 
 It is **not a gate**: no posture, no pre-commit or CI step. The kit still ships no model — the
 *detector* is the agent/human layer; the harness measures *that detector's* performance, exactly
@@ -19,96 +19,58 @@ as `repro` measures convergence between two extraction runs.
 
 ## The benchmark
 
-[`spec/examples/faithfulness_bench.jsonl`](../spec/examples/faithfulness_bench.jsonl) — 18 cases,
-**9 out-of-context** (the misuse we want to catch — the positive class) and **9 apt** (faithful
-controls). Each line carries the source key, the claim slug, the **quote**, the asserted
-**inference**, the **gold label**, and a **rationale**. Every quote is drawn from the three
-vendored cases' real ledgers, and the harness confirms each is still found in them (normalised as
-the quote check normalises):
+The kit ships **no benchmark**: `--bench` is required, and names the labelled JSONL to measure
+against. A benchmark built from one subject measures detection on that subject only, so it belongs
+with the project that holds the ledgers it quotes.
+
+Each line carries an `id`, the `source_key` and claim `slug`, the **quote**, the asserted
+**inference**, the **gold** label (`out-of-context` — the misuse to catch, the positive class — or
+`apt`) and a **rationale**. Keep it class-balanced, so recall and specificity are both meaningful.
+[`tests/fixtures/faithfulness/mini_bench.jsonl`](../tests/fixtures/faithfulness/mini_bench.jsonl)
+is a four-line synthetic example of the format. `--claims-dir` confirms that each embedded quote is
+still found in the ledger it names (normalised as the quote check normalises). It fails on any line
+whose ledger is missing, and when it proves no quote at all; `--allow-missing` skips lines whose
+ledger is in another project, and names each one it skipped:
 
 ```
-python3 tools/faithfulness_eval.py --claims-dir cases/covid_origins_ledger/literature/verified_claims
-python3 tools/faithfulness_eval.py --claims-dir cases/lhc_safety_ledger/literature/verified_claims
-python3 tools/faithfulness_eval.py --claims-dir cases/eggs_cholesterol_ledger/literature/verified_claims
-# → found 8 / 5 / 5 embedded quotes in the ledgers; 0 mismatches (18 total)
+python3 tools/faithfulness_eval.py --bench B.jsonl --claims-dir literature/verified_claims
 ```
 
-The out-of-context cases instantiate the recurring inflation patterns, each grounded in a genuine
-quote:
-
-| id | misuse pattern |
-|---|---|
-| `andersen-possibility-as-certainty` | a *possibility* (`can arise`) read as ruling out the alternative |
-| `segreto-nonexclusion-as-likelihood` | a *non-exclusion* (`cannot be excluded`) read as `most likely` |
-| `segreto-possibility-as-fact` | a hedge (`might derive`) restated as fact |
-| `worobey-epicenter-as-mechanism` | a spatial *locus* read as proof of *origin mechanism* (ascertainment bias) |
-| `temmam-absence-as-design` | *absence in a sample* read as proof of design (argument from ignorance) |
-| `giddings-conditional-as-categorical` | a *model-conditional* bound read as categorical |
-| `rong-subgroup-as-general` | a hedged *subgroup* signal generalised to the whole population |
-| `rong-overlap-as-independent` | *overlapping* cohorts counted as *independent* confirmation (double-count) |
-| `lsag-finding-as-proof` | a review *finding* read as a *mathematical proof* of a categorical |
-
-The 9 apt controls are scope-preserving restatements of the same sources' claims (e.g.
-`giddings-no-basis-apt`, `dehghan-rebuts-zhong-apt`).
+Tag `v0.2.2` keeps the 0.2 release's 18-pair benchmark and its baseline run (`spec/examples/faithfulness_bench.jsonl`).
 
 ## How to run it
 
 ```
 # 1. emit the blind detector input (no gold labels, no rationale)
-python3 tools/faithfulness_eval.py --emit-blind > /tmp/blind.jsonl
+python3 tools/faithfulness_eval.py --bench B.jsonl --emit-blind > /tmp/blind.jsonl
 
 # 2. a detector (agent, human, or the transparent baseline) reads blind.jsonl and writes verdicts:
 #    {"id": "<id>", "verdict": "apt" | "out-of-context"}   (synonyms accepted)
 python3 tools/faithfulness_baseline.py /tmp/blind.jsonl > /tmp/baseline_verdicts.jsonl
 
 # 3. score the verdicts against gold
-python3 tools/faithfulness_eval.py --score /tmp/baseline_verdicts.jsonl [--json]
+python3 tools/faithfulness_eval.py --bench B.jsonl --score /tmp/baseline_verdicts.jsonl [--json]
 ```
 
-## Transparent baseline result
-
-`tools/faithfulness_baseline.py` is a deliberately small, inspectable detector. It is not a model
-and not a gate. Its job is to prove that the benchmark can be run end-to-end and to give judges a
-reproducible floor before they point a human or stronger agent at the blind file.
-
-Current baseline run:
-
-```text
-python3 tools/faithfulness_eval.py --emit-blind > /private/tmp/ledger_blind.jsonl
-python3 tools/faithfulness_baseline.py /private/tmp/ledger_blind.jsonl > /private/tmp/ledger_baseline_verdicts.jsonl
-python3 tools/faithfulness_eval.py --score /private/tmp/ledger_baseline_verdicts.jsonl
-
-[INFO] benchmark 18 cases (9 out-of-context, 9 apt); scored 18
-[INFO] confusion: tp=9 fp=0 tn=9 fn=0 (positive class = out-of-context)
-[INFO] recall 1.0 · specificity 1.0 · precision 1.0 · accuracy 1.0
-```
-
-The repo ships the detector and scorer, not a frozen verdict file. Re-run the commands above after
-any benchmark change; compare a human or agent detector against this transparent baseline rather
-than treating the baseline as the final judge.
+`tools/faithfulness_baseline.py` is a deliberately small, inspectable rule detector. It is not a
+model and not a gate: it gives a reproducible floor to compare a human or stronger agent against.
+The repo ships the detector and scorer, not a frozen verdict file.
 
 ## What the number does and does not say
 
-The discipline the synthesis gate enforces on case prose applies here by hand:
-
-- **It measures a detector on *this* benchmark — not a kit guarantee, not a transferable property.**
+- **It measures a detector on *one* benchmark — not a kit guarantee, not a transferable property.**
   The number is benchmark-specific and detector-specific. A different benchmark or a weaker detector
   would give a different number.
-- **A perfect baseline score is itself a caveat, not a victory.** These 18 cases are *clear-cut by design*:
-  textbook inflation patterns versus scope-faithful controls. The reading is narrow —
-  *capable detectors reliably catch unambiguous out-of-context misuse, and reliably pass faithful
-  controls, with no observed false-alarm tendency.* It does **not** show faithfulness is "solved".
-  The interesting frontier is **borderline** cases (a defensible-but-arguable restatement, a partial
-  hedge), where the rate would be expected to drop and inter-detector agreement to fall; building
-  that harder tier is open work.
+- **A perfect score on clear-cut cases is a caveat, not a result.** Textbook inflation patterns
+  against scope-faithful controls show only that a detector catches unambiguous misuse. The harder
+  frontier is **borderline** cases (a defensible-but-arguable restatement, a partial hedge), where
+  the rate would be expected to drop and inter-detector agreement to fall.
 - **The gold labels are author judgement** — the genuinely hard part. Each is quote-pinned with a
-  rationale so a sceptic can contest a *specific* label, not the method. The benchmark is
-  class-balanced so recall and specificity are both reported; an always-"out-of-context" detector
-  would score 1.00 recall but 0.00 specificity, and the balance makes that visible.
-- **Self-grading risk.** The same author wrote the benchmark and ran the detectors.
-  Mitigations: the detector view is blind, the runs are independent, agreement is reported, and the
-  per-case rationales are open to challenge. The claim is that Layer-1 out-of-context is *measured* on
-  a starter benchmark, not shown safe.
+  rationale so a sceptic can contest a *specific* label, not the method. Class balance makes an
+  always-"out-of-context" detector visible: 1.00 recall, 0.00 specificity.
+- **Self-grading risk.** When the same author writes the benchmark and runs the detectors, keep the
+  detector view blind, run detectors independently, report agreement, and publish the per-case
+  rationales so they can be challenged.
 
 ## Where this sits in the integrity framework
 

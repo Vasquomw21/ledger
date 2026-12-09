@@ -25,7 +25,7 @@ WIKILINK_RE = re.compile(r"\[\[\s*([^\]|#]+?)\s*(?:[#|][^\]]*)?\]\]")
 # points, not orphans, even before any note links to them.
 ENTRYPOINT_STEMS = {
     "index", "crosswalk", "log", "readme", "inquiry", "source_register", "source_flow",
-    "finding", "baseline_comparison", "correlation_kinds",
+    "finding", "correlation_kinds",
 }
 
 # Subdirectories whose notes are expected to be catalogued in crosswalk.md.

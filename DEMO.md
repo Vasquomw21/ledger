@@ -1,4 +1,4 @@
-# Ledger — the evaluator's path
+# Ledger — the audit path
 
 *Auditing Ledger rather than using it? This is the whole tour. To use it instead, start from the
 [README](README.md).*
@@ -12,14 +12,24 @@ Ledger does not establish that the sources are complete, the reasoning is sound,
 is true. When the source files are unavailable, it attests the committed proof rather than
 re-checking the bytes.
 
+A citation, in Ledger, is a token `[@key:slug]` naming one claim: the claim in
+`literature/verified_claims/<key>.md` that declares `**ID:** slug`. Where the source files are on
+disk, the commit gate checks that claim's quotations against them again. On a fresh clone or in
+CI, where they are not, it checks that the ledger and the claim exist and, under
+`provenance: required` (set in every configured project), that the ledger's committed stamp
+agrees with it: that attests the earlier check without repeating it. An author–year citation
+names no claim, and the gate does not check it.
+
 The verification spine is plain Python enforced at three independent points, so the guarantee holds
 under any agent — Claude Code, Codex, or a human hand-editing. A citation that points to a quotation
 not verified against its source cannot pass the gate.
 
+The guarantee holds in a **configured** project, which is strict by definition: `ledger doctor` rejects one whose gates are not armed. A project still being set up runs its gates leniently — a missing stamp or an absent corpus warns instead of blocking — and `ledger check` says which the project is.
+
 > *Citation fabrication* is caught mechanically — a quotation that the quote check does not find in
 > its source cannot enter gated, authored prose through a citation. (Which prose that covers is a
 > declaration, `gated_paths`: material you archive rather than assert, such as a captured model
-> transcript, stays ungated on purpose — see [`cases/README.md`](cases/README.md). And that every
+> transcript, stays ungated on purpose. And that every
 > claim carries a citation at all is a human discipline above the mechanical gate — the gate secures
 > each citation, not that one exists.)
 > *Faithful interpretation* is likewise not a mechanical guarantee: a real
@@ -35,20 +45,22 @@ not verified against its source cannot pass the gate.
 
 ```bash
 # Zero installs — the demo tools are pure Python stdlib (needs only python3 ≥3.10):
-python3 ledger_cli.py demo cases/covid_origins_ledger   # tour a worked case, read-only
-python3 ledger_cli.py demo                               # tour THIS repo (the empty kit)
+python3 ledger_cli.py demo                     # tour this kit (empty by design)
+python3 ledger_cli.py demo /path/to/project    # tour any Ledger project, read-only
 ```
 
-`make demo DIR=cases/covid_origins_ledger` wraps the same command; **bare `make demo` tours this empty starter kit** (the root ships no content), so pass `DIR=cases/…` to exercise the gates. To run the **test
-suite** or **ingest new papers**, install the pip extras once (`pip install -r requirements.txt`,
-or `make venv`); only those tiers need third-party libraries. conda (`make conda-env`) is an
-optional route to the full intake/publish toolchain (node/gh/jq) — not needed to evaluate the kit.
+`make demo` and `make demo DIR=/path/to/project` wrap the same command. The kit ships the tool and
+no subject data, so on its own the tour shows the gates passing over an empty project; §2 builds a project
+for them to read. To run the **test suite** or **ingest new papers**, install the pip extras once
+(`pip install -r requirements.txt`, or `make venv`); only those tiers need third-party libraries.
+conda (`make conda-env`) is an optional route to the full intake/publish toolchain (node/gh/jq) —
+not needed to evaluate the kit.
 
-For a navigable, zero-install review **bundle**, generate a judge pack:
+For a navigable, zero-install review **bundle** of a project, generate an audit pack:
 
 ```bash
-python3 ledger_cli.py pack cases/covid_origins_ledger --out /tmp/covid_judge_pack
-# then open /tmp/covid_judge_pack/index.html in any browser
+python3 ledger_cli.py pack /path/to/project --out /tmp/ledger_pack
+# then open /tmp/ledger_pack/index.html in any browser
 ```
 
 The bundle carries no raw corpus, so it opens stating its own verification ceiling: the committed
@@ -65,8 +77,8 @@ use, declare gaps, draw an edge, assess, curate) to the exact command that perfo
 "awaiting judgement" queue and a presentation-vs-production note — and the interactive
 argument graph. It opens offline in any browser, light or dark (a theme toggle sits in the nav) — no
 install, no server, no CDN (markdown is rendered
-by an in-kit dependency-free converter). It is derived output for judges and collaborators; the source
-of truth remains the Ledger project. (`ledger dashboard <case>` emits the same interactive graph as a
+by an in-kit dependency-free converter). It is derived output for reviewers and collaborators; the source
+of truth remains the Ledger project. (`ledger dashboard <project>` emits the same interactive graph as a
 single emailable HTML file.)
 
 `ledger_demo.sh` runs the **full commit-time gate set** read-only, in dependency order — project
@@ -77,29 +89,25 @@ coverage, the claim-graph structure and assessment gates, the opt-in claim-cover
 views: the Mermaid argument graph, the validity analysis, and the **adversarial-faithfulness
 worklist**. The tour's exit code is the worst of every gate it runs; nothing is written.
 
-## 2. The five worked cases — one command each
+## 2. A project to audit — one command block
 
-The cases are **vendored under [`cases/`](cases/)** — each a complete, standalone Ledger
-project (its own kernel, config, ledgers, graph, assessments), copied in so the whole demonstration
-is **one clone, offline**. Each stands up the same kernel on a deliberately different *kind* of
-question; every node in each traces to a stamped, checked quote. The `quantum_genomics_ledger` case is on a subject **entirely outside the three provided case topics** (COVID origins, LHC black holes, dietary cholesterol).
+[`docs/getting-started.md`](docs/getting-started.md) is one command block that takes a fresh clone
+to a configured, strict project with one source extracted, quoted in a ledger, stamped, cited in
+gated prose and committed through the pre-commit gate. The source is a CC BY excerpt of Sandve et
+al. (2013), shipped as a test fixture. The kit's maintainer suite runs that block verbatim, then
+tampers with the result; the page's table lists each change and what `ledger check` reports:
 
-| Run this | Case | Kind of question | Inspect first |
-|---|---|---|---|
-| `make demo DIR=cases/covid_origins_ledger` | FCS engineering? **and** does the early evidence locate origin at the market? | a **contested**, multi-source debate (5 sources, 2 sub-questions) | the **double-count finding** (Worobey + Pekar both support "no lab scenario" but share the early-case data → correlated, flagged); the **faithfulness dispute** challenging the market-epicenter inference as ascertainment bias |
-| `make demo DIR=cases/lhc_safety_ledger` | Could LHC collisions make a dangerous black hole? | a **closed technical** case | the `depends-on`/`supports` spine resting on the crux astrophysical bound; the official review marked `performed-settling` |
-| `make demo DIR=cases/eggs_cholesterol_ledger` | Do eggs / dietary cholesterol raise CVD risk? | **messy, confounded — 16 sources at corpus scale** | **`content/finding.md`**: applied framing-agnostically, the machinery maps each study to its cohort and flags **three same-cohort double-counts on both sides** (WHI, six-US-cohort, and the null pair), surfacing that confidence in this literature tracks whether a meta-analysis de-duplicates overlapping cohorts. It makes the overlap *auditable*; it does **not** overturn the answer |
-| `make demo DIR=cases/quantum_genomics_ledger` | Is there a real quantum-computing advantage for genomics — and what does it mean for genomic-data security? | **out-of-domain** generalisability proof (outside the three provided topics); 17 sources | **`content/finding.md`**: the popular QML "exponential speedup" case turns on **one contested primitive (HHL)**; the **double-count** flags Tang + Chia (same dequantisation *method* → correlated, not independent) on the *skeptical* side while the independent Cerezo supporting the same claim is **not** flagged; a sealed **faithfulness dispute** on the scope of Tang's result. It does **not** claim quantum computing is useless: chemistry is a real *projected* advantage and the crypto threat is real |
-| `make demo DIR=cases/covid_debate_ledger` | The recorded Rootclaim COVID-origins debate (lab-leak vs zoonosis + two judges) | **reproducibility / method** — one ledger per voice across source-types (the EXTRACTION.md demonstrator) | the one-ledger-per-voice structure + cross-voice edges; re-run **`ledger repro`** to measure extraction convergence (two blind runs agree on the sub-questions, diverge on span/slug naming) |
+- a changed quote fails the quote check;
+- a changed extract or raw source fails provenance (`extract_sha256` / `source_sha256 stale`);
+- with the raw file moved away, the quotes are checked against the extract only, and the run says so;
+- with the raw file and the extract both gone — a fresh clone of someone else's project — the
+  stamps are attested, the quote check is `unavail`, and a configured project blocks.
 
-(Without `make`: `./ledger_demo.sh cases/covid_origins_ledger`.) The raw corpus is git-ignored and
-not shipped, so the quote-check step **attests** each ledger's committed stamp here (the same check
-CI runs on a fresh clone — see the trust boundary in §4); rebuild a case's corpus with its
-`literature/fetch_paper.sh` to re-check the quotes against the source bytes. See [`cases/README.md`](cases/README.md).
+Run the tour, the pack and `ledger check` against the project it builds.
 
 ## 3. What to inspect first
 
-In any case under `cases/`, follow this order — it walks the three layers — Ingestion, Structure, Assessment — bottom-up:
+In any Ledger project, follow this order — it walks the three layers — Ingestion, Structure, Assessment — bottom-up:
 
 1. **Ingestion / fidelity** — `literature/verified_claims/*.md`: the quote ledgers. Each `## Claim`
    carries its quote on a `> "…"` line, a stable `**ID:**` slug, and a provenance stamp.
@@ -109,12 +117,12 @@ In any case under `cases/`, follow this order — it walks the three layers — 
    included-source route into the corpus. The audit proves every included ledger has a declared
    path in, not that the path is complete.
 4. **Structure** — the in-band edge lines in the ledgers (`**Supports:** key:slug (grounded by
-   #slug)`), then `make demo` step 6 (`ledger graph --mermaid`) for the rendered argument map.
+   #slug)`), then the tour's `argument graph (Mermaid)` view (`ledger graph --mermaid`) for the rendered map.
 5. **Assessment** — `content/assessments/_records/*.assess.json`: sealed, quote-grounded
    judgement records (rhetorical overreach, crux, calibration, correlated-evidence double-count,
    edge aptness, and `faithfulness` **disputes** — an inference whose grounding quote was
    adversarially challenged).
-6. **Judge dashboard** — `ledger dashboard --out /tmp/ledger_dashboard.html`: a static page with
+6. **Audit dashboard** — `ledger dashboard --out /tmp/ledger_dashboard.html`: a static page with
    postures, unassessed supports/rebuts, source-flow gaps, selection gaps, double-counts, and record
    parse errors in one place.
 7. **Validity & faithfulness assistance** — `ledger inspect analysis` (load-bearing claims, dependency
@@ -128,7 +136,8 @@ The gates are **mechanical about *form*, never about *truth***.
 | Property | Local (corpus on disk) | CI / fresh clone (corpus git-ignored) | Class |
 |---|---|---|---|
 | A cited quote is **found** in its source ([matching rules](docs/integrity_framework.md#how-the-quote-check-matches)) | **re-checked** (`verify_quotes.py`) | **attested** via committed body-hash + run-record | Guarantee (local); attestation (CI) |
-| Every citation has a **committed ledger** | enforced | enforced (`--no-corpus`) | Guarantee (everywhere) |
+| Every citation token names a **committed ledger** and a **declared claim** carrying a quotation | enforced | enforced (`--no-corpus`) | Guarantee (everywhere) |
+| An **author–year citation** is checked | — (one naming a claim, `(Smith 2020 #slug)`, blocks with its token; a bare one is reported) | — (the same block and report) | Outside the guarantee |
 | The **right paper** was fetched (source identity) | bound (sha256 + locator) | attested (stamp shape) | Guarantee/attestation |
 | Every graph **edge resolves** + carries a grounding clause | enforced | enforced | Guarantee (of *form*) |
 | Every **assessment record** is sealed + grounded + fresh | enforced | enforced | Guarantee (of *form*) |
@@ -159,8 +168,9 @@ models—so the trust boundary is visible on the page, not only in this table:
    linked to resolvable grounding, never verified right. The seal is an unkeyed digest and the
    `assessor` and date are recorded as stated, not authenticated; signatures are what the opt-in
    `attestation` posture adds.
-3. **Authored interpretation** — the *optional* `content/finding.md`. Its references are validated,
-   but the wording and conclusion are the author's. **A pack remains usable without it**: Layers 1 and
+3. **Authored interpretation** — the *optional* `content/finding.md`. When it is listed under
+   `gated_paths`, its references are validated and its citations drawn; otherwise they are shown as
+   written. Either way the wording and conclusion are the author's. **A pack remains usable without it**: Layers 1 and
    2 still render, and the evidence trace derives from warnings and records independently of authored
    prose.
 
@@ -172,7 +182,7 @@ matrix, is in [`docs/integrity_framework.md`](docs/integrity_framework.md)):
 
 | Layer | Failure it guards | Strength in Ledger |
 |---|---|---|
-| **1 Fidelity** | fabricated quote · wrong paper · quote out of context | **Guarantee** (fabrication) · structural (wrong paper) · **Measured + Assisted** (out-of-context — `ledger faithfulness-eval` puts a detection rate on a hand-labelled benchmark; `ledger faithfulness` worklist) |
+| **1 Fidelity** | fabricated quote · wrong paper · quote out of context | **Guarantee** (fabrication) · structural (wrong paper) · **Measured + Assisted** (out-of-context — `ledger faithfulness-eval` puts a detection rate on a labelled benchmark you supply; `ledger faithfulness` worklist) |
 | **2 Completeness** | selection bias · missing source | structural + assisted; selection audit is a **floor against silent one-sidedness**, not a representativeness proof |
 | **3 Coherence** | broken/absent links · contradiction · stale claim | structural (links) + assisted (meaning) |
 | **4 Validity** | conclusion doesn't follow · cherry-picking | **judged**, with `ledger inspect analysis` assistance — the frontier |
@@ -184,10 +194,10 @@ A project's strictness is one config block. **Day to day you pick a named profil
 flags. `ledger profiles <name>` prints the block to paste into `ledger.config.md`:
 
 - **pristine** — the untouched starter kit (lax by design; ships green).
-- **strict-local** — *configured ⟹ strict*: all five strict postures bite locally.
-- **submission** — everything on: the maximal posture for a reviewed, shareable artefact.
+- **strict-local** — *configured ⟹ strict*: all four strict postures bite locally.
+- **release** — every gate required, attestation advisory (`warn`): a project shared with others.
 
-The underlying flags (`claim_ids`, `numeric_citations`, `provenance`, `structure_layer`,
+The underlying flags (`numeric_citations`, `provenance`, `structure_layer`,
 `assessment_layer`, `graph_coverage`, `edge_assessments`, `selection_audit`, `source_flow`,
 `attestation`, `semantic_health`, `units_layer`, `synthesis_claims`) remain available for fine control — see the appendix in
 `ledger.config.md`.
@@ -214,7 +224,7 @@ returns.
   named under `## Known gaps` — proving the declared set has no silent empty side.
 - **crosswalk** — the index linking note ↔ review ↔ source ↔ section.
 - **bored-reader test (a.k.a. the Mara test)** — the readability gate: would a tired, intelligent
-  non-specialist follow this on first pass? Named after a specific reader; supersedes other style
+  non-specialist follow this on first pass? Supersedes other style
   rules when they conflict.
 
 ## 8. Going deeper (tracked)
@@ -222,9 +232,9 @@ returns.
 - [`docs/integrity_framework.md`](docs/integrity_framework.md) — the full five-layer framework +
   coverage matrix (what Ledger guarantees, assists, and leaves to the user).
 - [`docs/faithfulness_eval.md`](docs/faithfulness_eval.md) — a *measurable* out-of-context detection
-  rate: a class-balanced hand-labelled benchmark, scorer (`ledger faithfulness-eval`), and
-  transparent rule baseline (`ledger faithfulness-baseline`), with its boundary (measures a
-  *detector*, not a guarantee).
+  rate: it accepts a class-balanced labelled benchmark you supply, with a scorer
+  (`ledger faithfulness-eval`) and a transparent rule baseline (`ledger faithfulness-baseline`), and
+  states its boundary (it measures a *detector*, not a guarantee).
 - [`README.md`](README.md) — the starter-kit tour, the provenance/stamp mechanism in full, the
   citation-gate scopes, and how Ledger relates to Karpathy's *LLM Wiki*.
 - [`AGENTS.md`](AGENTS.md) — the agent-neutral authoring + curation discipline (any agent, or by

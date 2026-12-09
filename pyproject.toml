@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ledger-kit"
-version = "0.1.0"
+version = "0.3.0"
 description = "Ledger — a research toolkit for people and AI working together (CLI shim)"
 requires-python = ">=3.10"
 readme = "README.md"
@@ -24,9 +24,9 @@ ledger = "ledger_cli:main"
 [tool.setuptools]
 py-modules = ["ledger_cli"]
 
-# Scope test collection to the kit's own suite. The vendored projects under cases/
-# carry their own tests/ (identical module names), which would otherwise collide
-# during collection — each case is tested in its own repo, not by the kit's run.
+# The default run is the suite every project carries. The maintainer suite (dev/tests)
+# checks the kit's own release and runs only when named: pytest dev/tests. `dev` is
+# excluded from recursion, so `pytest .` does not collect it either.
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-norecursedirs = ["cases", ".git", "*.egg-info"]
+norecursedirs = [".git", "*.egg-info", "dev"]

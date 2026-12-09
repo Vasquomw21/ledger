@@ -43,7 +43,7 @@ status: draft              # draft | reviewed
 **The default is `authored_by: ai`, `status: draft`.** Drafting the inquiry is a good default job for
 the model — a non-expert operator often does not know what to ask, and an AI-drafted tree gives them a
 starting point to react to. An expert may instead author or overwrite it (`authored_by: human`). Either
-way the frame is a **committed, diffable fact**: a judge or a forking operator sees at a glance whether
+way the frame is a **committed, diffable fact**: a reviewer or a forking operator sees at a glance whether
 the questions were model-drafted and whether a human has reviewed them, and `git log` shows every
 subsequent edit. This is the same move as the source provenance stamp — it does not make the frame
 *correct*, it makes its authorship *transparent and contestable*. Promotion to `status: reviewed`
@@ -108,12 +108,11 @@ over the same source:
 - **attribution match** — of the shared slugs, the fraction landing in the same ledger key;
 - **residual** — the slugs in exactly one run: the bounded disagreement, **named**.
 
-The three convergence numbers form a hierarchy from coarse to fine: **coverage** (same sub-questions)
-≥ **selection** (same spans) ≥ **claim-set** (same spans, same slugs). Measured across the worked
-cases, coverage converges robustly while selection and claim-set are only moderate — two honest runs
-agree on *what the corpus is about* far more than on *which exact sentence* carries a finding or
-*what to call it*. That is the real shape of the near-determinism: strong at the finding level,
-bounded at the span/slug level.
+The three convergence numbers are separate Jaccard scores — over sub-question ids, normalised spans
+and claim addresses — so none bounds another: the same span filed under different sub-questions
+scores 0 on coverage and 1 on selection, and different spans under one claim address score 0 on
+selection and 1 on claim-set. Read them together: two runs can agree on *what the corpus is about*
+while differing on *which exact sentence* carries a finding or *what to call it*.
 
 Run the method twice (two models, or one model + a re-ordered source) and report the tuple. A
 structured source (`adjudication`, `journal-paper`) converges tightly; a low-structure `essay`
@@ -122,8 +121,7 @@ where structure runs out.
 
 ## Coordinate addressing (determinism enforced, not just measured)
 
-The reproducibility numbers above exposed the gap: free-form slug derivation leaves the *address* a
-reader choice, so two runs that select the same unit still disagree on its name (and on which exact
+Free-form slug derivation leaves the *address* a reader choice, so two runs that select the same unit still disagree on its name (and on which exact
 span to quote). The fix makes the address **mechanical** by giving each source a committed
 **coordinate system**.
 
@@ -134,24 +132,21 @@ span to quote). The fix makes the address **mechanical** by giving each source a
   self-tests this). It emits the candidate *universe* only; it never applies keep/drop.
 - **Address by locus**: a claim carries `**Locus:** <locus>` and its `**ID:**` *is* that locus. The
   slug is no longer chosen — collapsing the slug-naming layer to zero.
-- **Bound span**: the quote must be found *within* the addressed unit, normalised as the quote
-  check normalises. `tools/check_units.py`
+- **Bound span**: the whole quote must be found, contiguously, *within* the addressed unit, under
+  the quote check's matching rules, numbers included (`verify_quotes.quote_in_text`). An ellipsis
+  in the quote is not read as a gap: such a quote binds only where the unit holds its parts with
+  no intervening normalised characters (spacing and punctuation the check ignores may intervene).
+  `tools/check_units.py`
   (posture `units_layer: off|warn|required`, default off) attests this **offline** against the
   committed manifest (the raw source is git-ignored, so the manifest carries the unit text). Span
   choice is thus decoupled from identity: a different pithy quote of the same unit is the same claim.
+  An HTML manifest records the `render_version` of the layout its unit text was made with; a
+  manifest whose version is not the kit's is reported, and no quote is checked against it, until
+  it is enumerated again.
 - **Measure what's left**: `repro.py` reports `locus_agreement` (Jaccard over `key:locus`). With the
-  address mechanical, this isolates the **one** irreducible judgement — Anchor-B keep/drop. On the
-  worked `covid_debate` HTML sources it rose from `claim_agreement` 0.05 (free slug) to **0.98**
-  locus-keyed; the residual was a single kept/dropped unit plus sub-question attribution — genuine
-  judgement, isolated from naming noise.
-
-  **That 0.98 is inflated, by an amount no longer recoverable.** `run_loci` scanned the whole ledger
-  file, so a header line beginning `**Locus:**` — prose describing the convention, not a claim — was
-  counted as an address. Being header prose it is identical in both runs, so it landed in the
-  intersection of every comparison. The scan is now scoped to claim blocks, but the run directories
-  0.98 was measured over were cleared, so the corrected figure cannot be computed; it is lower than
-  0.98 and no better bound is available. Treat the *direction* of the coordinate-addressing result
-  as evidenced and the magnitude as unestablished until a fresh pair of runs is measured.
+  address mechanical, this isolates the **one** irreducible judgement — Anchor-B keep/drop — from
+  naming noise. `run_loci` reads loci from claim blocks only, so a `**Locus:**` line in a ledger's
+  header prose is not counted as an address.
 
 **Limits.** The coordinate system mechanises the *address* and *span*; **unit boundary** is
 mechanical only where the source is structurally parseable. Clean HTML enumerates fully; a

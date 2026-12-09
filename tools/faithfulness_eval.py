@@ -24,11 +24,11 @@
 # always-"out-of-context" detector scores 100% recall, 0% specificity). The positive
 # class is "out-of-context" — the misuse we want to catch.
 #
-# INPUTS : spec/examples/faithfulness_bench.jsonl (the labelled benchmark);
+# INPUTS : --bench, a labelled benchmark JSONL (required: the kit ships none);
 #          a verdicts JSONL for --score; optionally a verified_claims dir for re-proof.
 # OUTPUTS: [INFO] lines or --json; exit 0 ok, 2 on bad input / missing verdicts.
-# Run    : python3 tools/faithfulness_eval.py --emit-blind
-#          python3 tools/faithfulness_eval.py --score verdicts.jsonl [--json]
+# Run    : python3 tools/faithfulness_eval.py --bench B.jsonl --emit-blind
+#          python3 tools/faithfulness_eval.py --bench B.jsonl --score verdicts.jsonl [--json]
 from __future__ import annotations
 
 import argparse
@@ -38,9 +38,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "literature"))
-from verify_quotes import norm   # the quote check's normalisation
-
-BENCH = REPO_ROOT / "spec" / "examples" / "faithfulness_bench.jsonl"
+from verify_quotes import ledger_path, norm   # the ledger lookup; the quote check's normalisation
 
 # The positive class is the failure we want to catch.
 POSITIVE = "out-of-context"
@@ -155,36 +153,45 @@ def score(bench: list[dict], verdicts: dict[str, str]) -> dict:
     }
 
 
-def reprove(bench: list[dict], claims_dir: Path) -> tuple[list[str], list[str]]:
-    """Find each embedded quote in ledger <claims-dir>/<key>.md
-    (norm-substring). Returns (proved-ids, problems). A line whose ledger is absent is
-    skipped, not failed — one dir holds one case's ledgers."""
+def reprove(bench: list[dict], claims_dir: Path,
+            allow_missing: bool = False) -> tuple[list[str], list[str], list[str]]:
+    """Find each embedded quote in ledger <claims-dir>/<key>.md (norm-substring).
+    Returns (proved-ids, problems, skipped-ids). A line with no source_key, or whose
+    ledger is absent, is a problem: a re-proof that skipped it proved nothing about it.
+    With `allow_missing` (a benchmark spanning several projects' ledgers) such a line is
+    skipped instead, and named."""
     proved: list[str] = []
     problems: list[str] = []
+    skipped: list[str] = []
     for c in bench:
         key = c.get("source_key")
-        if not key:
-            continue
-        ledger = claims_dir / f"{key}.md"
-        if not ledger.is_file():
+        ledger = claims_dir / f"{key}.md" if key else None
+        if ledger is None or ledger_path(claims_dir, key) is None:
+            if allow_missing:
+                skipped.append(c["id"])
+            else:
+                problems.append(f"{c['id']}: " + (f"no ledger {ledger.name} in {claims_dir}"
+                                                  if ledger else "no source_key"))
             continue
         body = norm(ledger.read_text(encoding="utf-8", errors="ignore"))
         if norm(c["quote"]) in body:
             proved.append(c["id"])
         else:
             problems.append(f"{c['id']}: quote not found in {ledger.name}")
-    return proved, problems
+    return proved, problems, skipped
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description="Measure a detector's out-of-context detection rate on the benchmark.")
-    ap.add_argument("--bench", default=str(BENCH), help="benchmark JSONL")
+    ap.add_argument("--bench", required=True, help="labelled benchmark JSONL")
     ap.add_argument("--emit-blind", action="store_true",
                     help="print the detector's input (no gold labels)")
     ap.add_argument("--score", metavar="VERDICTS.jsonl",
                     help="score a verdicts JSONL ({id, verdict}) against gold")
     ap.add_argument("--claims-dir", help="re-prove embedded quotes against ledgers in DIR")
+    ap.add_argument("--allow-missing", action="store_true",
+                    help="with --claims-dir: skip (and name) lines whose ledger is not in DIR")
     ap.add_argument("--json", action="store_true", help="machine-readable output")
     args = ap.parse_args(argv)
 
@@ -201,13 +208,17 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.claims_dir:
-        proved, problems = reprove(bench, Path(args.claims_dir))
+        proved, problems, skipped = reprove(bench, Path(args.claims_dir), args.allow_missing)
         for p in problems:
             log_error(p)
-        log_info(f"found {len(proved)} embedded quote(s) in the ledgers in "
-                 f"{args.claims_dir}; {len(problems)} mismatch(es)")
+        log_info(f"found {len(proved)} of {len(bench)} embedded quote(s) in the ledgers in "
+                 f"{args.claims_dir}; {len(problems)} problem(s)")
+        if skipped:
+            log_info(f"skipped (no ledger in {args.claims_dir}): {', '.join(skipped)}")
+        if not proved:
+            log_error("no embedded quote was re-proved")
         if not args.score:
-            return 2 if problems else 0
+            return 2 if problems or not proved else 0
 
     if args.score:
         verdicts = load_verdicts(Path(args.score))

@@ -1,4 +1,4 @@
-# The pack is the judge's only interface: a folder, opened from disk, with no repository,
+# The pack is the reader's only interface: a folder, opened from disk, with no repository,
 # no Python and no network. These pin what that reader is owed — every link resolving from
 # the page it is written on, the evidence readable without scripts, and the palette legible
 # in both themes. String-matching a link on the index cannot see a sub-page link that is
@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.parse import unquote, urldefrag
 
 import assess_record as ar
-import build_judge_pack as bjp
+import build_audit_pack as bjp
 
 FINDING = """# Finding — a case
 
@@ -29,7 +29,7 @@ def _project(tmp_path):
     (claims / "a_2020.md").write_text("\n".join([
         "---", 'paper: "A et al. (2020)"', 'doi: "10.1/a"', "verified_verdict: pass",
         "body_sha256: " + ("a" * 64), "---", "",
-        "## Claim 1: premise", "", '> "the grounding quote"', "",
+        "## Claim 1: premise", "", '> "the grounding quote from the abstract"', "",
         "**ID:** p", "**Location:** Abstract",
         "**Supports:** b_2021:c (grounded by #p) [rec: a-supports-c]", "",
     ]), encoding="utf-8")
@@ -46,10 +46,10 @@ def _project(tmp_path):
     (content / "finding.md").write_text(FINDING, encoding="utf-8")
 
     def record(**kw):
-        ar.write_record(ar.build_record(claims_dir=claims, **kw), assess_dir=assess)
+        ar.write_record(ar.build_record(claims_dir=claims, assess_dir=assess, **kw), assess_dir=assess)
 
     record(kind="edge", rec_id="a-supports-c", subject="b_2021:c",
-           grounding=["a_2020:p"], span="", assessed_date="20260101")
+           grounding=["a_2020:p"], span="", assessed_date="20260101", relation="supports")
     record(kind="faithfulness", rec_id="a-faith", subject="b_2021:c",
            grounding=["a_2020:p"], span="the grounding quote",
            assessed_date="20260101", disputes=["a-supports-c"])

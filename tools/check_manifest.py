@@ -24,8 +24,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "literature"))
 from verify_quotes import (FRONTMATTER_LINE_RE, HEX64_RE,  # noqa: E402
                            RUN_DIR_NAME, VERIFIER_VERSION, binding_problems,
-                           identity_problems, ledger_body, read_frontmatter,
-                           run_record_digest, sha256_file, sha256_text)
+                           identity_problems, ledger_body, ledger_paths, read_frontmatter,
+                           run_record_digest, sha256_file, sha256_text,
+                           source_path_problem)
 
 CLAIMS_DIR = REPO_ROOT / "literature" / "verified_claims"
 
@@ -62,10 +63,16 @@ def stamp_problems(fm: dict[str, str], key: str) -> list[str]:
     if verdict and verdict != "pass":
         problems.append(f"{key}: verified_verdict is '{verdict}', not pass")
     version = fm.get("verifier_version", "")
-    if version.isdigit() and int(version) < int(VERIFIER_VERSION):
+    if version and not version.isdigit():
+        problems.append(f"{key}: verifier_version '{version}' is not a whole number — "
+                        "re-run --stamp")
+    elif version and int(version) < int(VERIFIER_VERSION):
         problems.append(f"{key}: verifier_version {version} predates current "
                         f"{VERIFIER_VERSION} — re-verify and re-run --stamp")
     problems += binding_problems(fm, key)
+    bound = fm.get("file", "")
+    if bound and (refused := source_path_problem(bound)):
+        problems.append(f"{key}: {refused}")
     return problems
 
 
@@ -96,8 +103,10 @@ def run_record_problems(claims_dir: Path, key: str, fm: dict[str, str],
     for field in ("file", "doi", "pmcid", "url", "retrieved"):
         if (rec.get(field) or "") != (fm.get(field) or ""):
             problems.append(f"{key}: run-record '{field}' disagrees with the ledger")
-    if str(rec.get("verifier_version", "")) != str(fm.get("verifier_version", "")):
-        problems.append(f"{key}: run-record verifier_version != the stamp's")
+    for field in ("verifier_version", "source_sha256", "extract_sha256",
+                  "verified_verdict", "verified_date"):
+        if str(rec.get(field, "")) != str(fm.get(field, "")):
+            problems.append(f"{key}: run-record {field} != the stamp's")
     if not (rec.get("extract_tool_version") or "").strip():
         problems.append(f"{key}: run-record has no extract_tool_version")
     return problems
@@ -112,9 +121,7 @@ def check_dir(claims_dir: Path, require_identity: bool = False,
     fields (file / version / retrieved / a locator) are present; under
     require_run_record, every ledger must carry a consistent run-record."""
     problems: list[str] = []
-    for ledger in sorted(claims_dir.glob("*.md")):
-        if ledger.stem == "TEMPLATE":
-            continue
+    for ledger in ledger_paths(claims_dir):
         fm = read_frontmatter(ledger)
         problems.extend(stamp_problems(fm, ledger.stem))
         if require_identity:
@@ -146,8 +153,7 @@ def main() -> int:
         return 0
 
     claims_dir = Path(args.claims_dir)
-    ledgers = [p for p in claims_dir.glob("*.md") if p.stem != "TEMPLATE"] \
-        if claims_dir.is_dir() else []
+    ledgers = ledger_paths(claims_dir)
     if not ledgers:
         log_info("no ledgers yet — nothing to attest.")
         return 0

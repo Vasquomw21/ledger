@@ -11,8 +11,8 @@ sys.path.insert(0, str(REPO_ROOT / "dev"))
 import check_comments as cc
 
 PLAN_REFERENCES = [
-    "# M5.3 de-vendors four cases.",
-    "# Re-vendoring to make this file pass during M5.3 would undo M5.3.",
+    "# M5.3 retires the old parser.",
+    "# Restoring the old parser to make this file pass during M5.3 would undo M5.3.",
     "# C6b builds the plan; this module writes it.",
     "# --- C1: the step registry ---",
     "# Phase 2 promotes these to stable cause codes.",
@@ -75,7 +75,7 @@ def test_a_comment_naming_a_plan_is_caught_inside_real_code():
 
 def test_a_fragment_that_cannot_parse_still_reads_its_comments():
     # What the write-time hook passes: an edit's replacement text, not a whole module.
-    fragment = "    # M5.3 de-vendors four cases.\n        return x)\n"
+    fragment = "    # M5.3 retires the old parser.\n        return x)\n"
     assert _findings(fragment)
 
 
@@ -113,7 +113,7 @@ def test_the_command_exits_0_on_a_clean_file(tmp_path):
 
 
 def test_the_stdin_fragment_path_exits_1_on_a_finding():
-    assert _run("--stdin", "--python", stdin="# M5.3 will de-vendor four cases.\n"
+    assert _run("--stdin", "--python", stdin="# M5.3 will de-vendor the parser.\n"
                 ).returncode == 1
     assert _run("--stdin", "--python", stdin="x = 1\n").returncode == 0
 

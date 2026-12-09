@@ -35,6 +35,9 @@
     "assessor_tool": {"type": "string"},
     "assess_version": {"type": "string"},
     "body_sha256": {"type": "string", "description": "sha256 of the subject claim's current body; empty string if unresolved."},
+    "grounding_sha256": {"type": "array", "items": {"type": "string"}, "description": "sha256 of each grounding claim's body when sealed, in grounding order (assess_version 2)."},
+    "linked_sha256": {"type": "object", "additionalProperties": {"type": "string"}, "description": "For each record id in disputes and reviews: the record_sha256 of the version judged. A link to any other version is invalid."},
+    "relation": {"type": "string", "enum": ["supports", "rebuts"], "description": "For kind=edge: the inference judged. An edge record covers only an edge of this relation."},
     "record_sha256": {"type": "string", "description": "sha256 over all other fields (canonical, sorted-key JSON) — the self-seal."}
   }
 }

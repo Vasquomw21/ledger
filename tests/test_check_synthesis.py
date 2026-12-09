@@ -5,7 +5,7 @@
 import check_synthesis as cs
 
 
-def _content(tmp_path, body, name="baseline_comparison.md"):
+def _content(tmp_path, body, name="finding.md"):
     content = tmp_path / "content"
     content.mkdir(parents=True, exist_ok=True)
     (content / name).write_text(body, encoding="utf-8")
@@ -20,7 +20,7 @@ def test_unanchored_significance_claim_is_flagged(tmp_path):
 
 
 def test_keyslug_anchor_passes(tmp_path):
-    content = _content(tmp_path, "A non-obvious result, see giddings_2008:astro-bound here.\n")
+    content = _content(tmp_path, "A non-obvious result, see okafor_2018:gauge-drift here.\n")
     assert cs.synthesis_problems(content) == []
 
 

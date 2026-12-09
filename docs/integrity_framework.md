@@ -14,6 +14,14 @@ Ledger does not establish that the sources are complete, the reasoning is sound,
 is true. When the source files are unavailable, it attests the committed proof rather than
 re-checking the bytes.
 
+A citation, in Ledger, is a token `[@key:slug]` naming one claim: the claim in
+`literature/verified_claims/<key>.md` that declares `**ID:** slug`. Where the source files are on
+disk, the commit gate checks that claim's quotations against them again. On a fresh clone or in
+CI, where they are not, it checks that the ledger and the claim exist and, under
+`provenance: required` (set in every configured project), that the ledger's committed stamp
+agrees with it: that attests the earlier check without repeating it. An author–year citation
+names no claim, and the gate does not check it.
+
 Trustworthiness is not one property — knowledge work fails in several distinct ways, and a tool can
 only honestly claim to address the ones it actually catches. This document is the map: the classes
 of failure, ordered as a dependency chain, crossed with how strongly each can be caught. Every
@@ -74,18 +82,18 @@ are progressively matters of judgement.
 - **One hard guarantee exists, at the bottom layer.** Even there it covers only
   *fabrication*. A correctly quoted strawman that the source then demolishes passes the gate
   cleanly — the words are real, the use is not. That is the honest ceiling of "no fabricated
-  citations": it certifies the words were said, not that they were used faithfully. Claim-ID
-  granularity narrows this (a cite binds to a specific quoted claim, so it can no longer point at a
-  paper for a claim it has no quote for); the **adversarial-faithfulness mechanism** narrows it
+  citations": it certifies the words were said, not that they were used faithfully. Claim
+  addressing narrows this (a citation token names one declared, quoted claim, so it cannot point at
+  a paper for a claim it has no quote for); the **adversarial-faithfulness mechanism** narrows it
   further — `faithfulness_probe.py` walks every inference and a reviewer files a sealed,
   quote-pinned `faithfulness` **dispute** where the grounding quote does not warrant the inference,
   so out-of-context use moves from Uncovered to **Assisted**. `faithfulness_eval.py` then takes one
   step further — it *measures* how reliably a blind detector catches out-of-context misuse on a
-  class-balanced hand-labelled benchmark (a confusion matrix + recall/specificity), moving the seam
+  class-balanced labelled benchmark the user supplies (a confusion matrix + recall/specificity), moving the seam
   to **Measured + Assisted** (see [`faithfulness_eval.md`](faithfulness_eval.md)). None of this
   proves the prose's *interpretation* is faithful — faithful use stays judgement (the dispute is a
-  recorded challenge, the rate is a detector's hit-rate on a starter benchmark, neither is a
-  verdict). The ceiling is lowered and now quantified, not removed.
+  recorded challenge, the rate is a detector's hit-rate on the benchmark it was given, neither is a
+  verdict). The ceiling is lowered and can be quantified, not removed.
 - **The two most damaging failures are nearly uncovered.** Selection bias (layer 2) and unsupported
   inference (layer 4) are worse than a fabricated quote because they are *invisible*: every
   individual citation checks out, yet the corpus is skewed or the conclusion does not follow. For
@@ -135,26 +143,119 @@ source. A quote line is a blockquote that opens with a double quotation mark; an
 line is an editorial note and is not checked. A quote is split at each ellipsis into passages, and
 each passage is checked on its own.
 
+- **Extracts.** An HTML source is laid out as a browser shows it: inline markup joins with no
+  space (`1<b>25</b>` reads `125`), while blocks, table cells, list items and line breaks each
+  start a new line. Superscripts and subscripts stand apart as separate text (`10<sup>3</sup>`
+  reads `10 3`). A PDF extract is the text the PDF parser returns. An extract made by an older
+  extractor version is not checked: its ledger fails until `extract_text.py` makes the extract
+  again from the source.
 - **Normalised comparison.** Both sides are lower-cased, typographic ligatures are expanded (ﬁ →
   fi), and everything except letters and digits is removed. A passage therefore passes if its
-  letters and digits occur, in order and unbroken, in the source.
-- **Numbers.** A passage that contains a digit must match exactly, with no fallback, and a number
-  at either end of the passage must end where the source's number ends: `70` does not match inside
-  `170` or `70.5`.
-- **Fallbacks for passages without digits.** If the exact comparison fails, the passage may still
-  pass on letters alone (`PASS*`), or with mathematical notation removed when the extractor has
-  dropped it (`PASS~`). Each fallback is recorded as such in the run output.
+  letters and digits occur, in order and unbroken, in the source. Case, spacing and punctuation
+  may differ from the source, except the marks that touch a number.
+- **Numbers.** A passage that holds a numeral (an ASCII digit, or a numeral glyph such as `²`, `½`
+  or `٢`) is found by the normalised comparison and then checked in the extract's own text at that
+  place. Each place it occurs is tried in turn, and it passes at the first where all of these hold:
+  - *Whole numbers.* The passage's numbers and the source's numbers there pair one to one and are
+    equal. A number includes its decimal part, its thousands groups (joined by a comma, or by a
+    no-break, thin or narrow no-break space) and its exponent. So `70` does not match inside `170`,
+    `70.5` or `.5`, `1.25` is not `125`, and `1,25` is not `1.25`. The case of the exponent marker
+    is ignored, and any minus-like dash in an exponent counts as a minus (`1E−3` equals `1e-3`). A
+    numeral glyph compares as written, so `½` is not `12` and `3٢` is not `3`. A glyph that
+    normalisation removes (`٢`) at a passage's start or end is paired with the source's numeral
+    touching the place found, with nothing but punctuation and spacing between, so
+    `consisted of ٢` matches itself and `consisted of, ٢`, but not `consisted of ٣`,
+    `consisted of ٢٣` or `consisted of α ٢`.
+  - *Marks beside a number.* Between each number and the letter or digit before it, and between
+    it and the one after it, the marks from this set must agree:
+    `- + ± ∓ < > ≤ ≥ = ≠ ≈ ∼ ~ % ‰ ‱ / ∕ × ÷ · ^`. The whole stretch is read, across spaces,
+    brackets and line breaks, except that when a passage ends with the marks after its last number,
+    the source's stretch there ends at a line break. Because spacing is removed before `<=` is
+    read as `≤`, a `<` and `=` on separate lines also read as `≤`. The hyphen-minus,
+    hyphen, non-breaking hyphen, figure dash, en dash and minus sign all count as a minus, and
+    `>=`, `<=` and `!=` count as `≥`, `≤` and `≠`. So `12` does not match `−12` or `≥12`, `p<0.05`
+    does not match `p>0.05`, `> − 12` does not match `< − 12`, and `1.2%` does not match `1.2‰`.
+    Any other punctuation in the stretch (brackets, quotation marks, primes, commas, full stops,
+    colons) is not compared, so `12 patients` matches `(12 patients)` and `12″` matches `12"`. A
+    passage that ends at a number need not quote what follows it: `70` matches `70%`.
+    Two exceptions apply, one at each end. After the passage's last number, a prose dash ends
+    the stretch: a hyphen-minus, hyphen or en dash with whitespace before it and whitespace (or
+    the passage's end) after it, where the last character before that whitespace ends an operand
+    (a letter, a digit, or one of `% ‰ ‱ ) ] } . , ;`). So `70%` matches before
+    `70% – 12 withdrew`. After `=`, a comparator or another mark the same dash is a sign, and a
+    minus sign never ends the stretch. Before the passage's first number a dash is always a
+    sign, whatever precedes it: `12 points` does not match `was - 12 points`,
+    `Change from baseline` followed on the next line by `- 12 points`, or `−12, - 8 points` (for
+    `8 points`), and `- 12 points` does not match `12 points`. A spaced en dash in prose position
+    (whitespace before it, possibly a line break, after an operand end as above) is still read as
+    prose punctuation, so a passage must copy the en dash rather than replace it with a minus
+    sign: `– 12 patients` matches `the study – 12 patients`, and `−12 patients` does not. The
+    en dash's own spacing is not compared (`–12` also matches), and the check counts copied en
+    dashes rather than their order among other signs.
+    And when
+    the passage starts at its first number, or only signs and spaces come before it, an `=` in the
+    source's stretch is not compared unless the passage quotes one: `0.03 in the treated group`
+    matches `p = 0.03 in the treated group` and `−12 points` matches `x = −12 points`, while
+    `12 points` from `x = −12 points` and `0.03` from `p < 0.03`, `p ≤ 0.03` or `p ≈ 0.03` fail.
+  - *Between two numbers.* When no letter separates two numbers, the text between them must be the
+    same in the passage and the source, ignoring whitespace and counting every minus-like dash as
+    a minus: `1/2` does not match `1 2`, `1:2` does not match `1 2`, `3 × 10` does not match
+    `3 ÷ 10`, and `10-20` matches `10–20`.
+  - *At the passage's edges.* A number at either end of the passage must not be carried on in the
+    source by a joining mark (`- + ± ∓ / ∕ × ÷ · ^`) and a further number on the same line. So `1`
+    from `1/2`, `10` from `10–20`, and `70` or `70%` from `70% ± 2%` fail, while `70` from
+    `70%, 12 withdrew` and `2020` from `2020. 12 patients` pass. At the end, a joining mark the
+    passage quotes still counts, so `1/` from `1/2` and `70 ±` from `70 ± 2` fail. A prose dash,
+    as defined above, joins nothing and ends the search, so `70%` before
+    `70% – +12 percentage points` passes; the minus sign always joins, so `70%` before
+    `70% − 12` fails. At the start, the source is searched back for a continuation only when no mark
+    from the set above comes before the passage's first number, so a passage that opens with a
+    sign or a joining mark (`−.5` from `10 −.5`, `/2 of the patients` from
+    `1/2 of the patients`) is not checked against the number before it.
+
+  A passage with a numeral fails when the extract's own text is not available, and it never reaches
+  the fallbacks below. A passage whose numerals all disappear under normalisation (`٢`, `٢/٣`) is
+  searched for as written, with no numeral touching either end, and is at best `SKIP`.
+- **Fallbacks for passages without numerals.** If the normalised comparison fails, the passage may
+  still pass on letters alone (`PASS*`), or with mathematical notation removed when the extractor
+  has dropped it (`PASS~`). Each fallback is recorded as such in the run output.
 - **Short passages.** A passage of fewer than 25 letters and digits must be found, but it is not
   counted as verified, because a short string can occur by chance (`SKIP`). Every quote needs at
   least one verified passage, and a ledger with no quotes fails.
 
 What it does not check:
 
-- **Character identity.** Case, spacing and punctuation can differ from the source.
-- **Order across an ellipsis.** The passages of one quote are each found, but not necessarily in
-  that order in the source.
-- **Signs and separators beside a number.** A minus sign, range dash or spaced thousands separator
-  next to a number is removed before matching, so a quoted `70` matches a source's `-70`, and
-  `10–20` and `1020` match each other.
-- **Glyph-only passages.** A passage with no letters or digits (e.g. `ε`) is not checked when it
-  sits beside a verified passage.
+- **Order across an ellipsis.** The passages of one quote are each checked on their own, so they
+  need not appear in that order in the source, and a short numeric passage can match somewhere
+  other than where the quote's context places it. Each quote still needs at least one verified
+  passage.
+- **What PDF extraction loses.** A PDF parser can drop a sign or a decimal point, put spaces
+  around a decimal separator (`70 . 5` reads as two numbers), or wrap a unit or a continuation
+  onto the next line. Any of these can make a faithful passage fail or let a clipped value match.
+- **Digit grouping by ordinary spaces.** `1 250` written with an ordinary space reads as two
+  numbers. Locale-specific separators outside the grammar above can also change the verdict.
+- **Compact lists.** `2,3` reads as one number, so it does not match `2, 3`.
+- **Signs the check cannot read.** Accounting negatives such as `(12)`, signs written in words,
+  and prose or bullet dashes may not be read as the source means them.
+- **A clipped ratio, time or spaced range.** A passage can stop at the first number of a ratio or
+  time (`1` from `1:2`), or at the first end of a range written with spaced dashes (`10` from
+  `10 – 20`).
+- **A passage that starts after a prose dash.** A dash before a passage's first number is read as
+  its sign, so `12 withdrew` from `70% – 12 withdrew` fails although it is faithful. Start the
+  passage at the words or number before the dash (`70% – 12 withdrew`).
+- **A spaced hyphen before a number.** PDF extracts often print a minus sign as a hyphen with a
+  space after it, so a spaced hyphen before a number is read as a minus sign wherever it stands.
+  Where it is in fact prose punctuation (`the study - 12 patients`), a passage that writes the
+  number as negative (`−12 patients`) still matches. A spaced en dash after a word is read as
+  prose and must be copied.
+- **Em dashes and horizontal bars.** These are not read as minus signs. Between two numbers they
+  are compared as written, so a passage that copies one matches a source that has it.
+- **Superscripts and subscripts.** In an HTML extract these become separate text, so an exponent
+  and a subscript read alike (`10 3`), and a digit that a browser copy glues to the number before
+  it (`103` for `10<sup>3</sup>`) must be quoted as a separate number.
+- **Layout outside the extract.** Display set by CSS, and the whitespace inside PDF units, can
+  differ from the extracted text. Unit checks on coarse PDF manifests remain advisory.
+- **Numeral glyphs.** These compare as written. A passage found only as glyphs is `SKIP`, and its
+  sign or fraction context is not checked (`٢` is found in `−٢` and in `٢/٣`).
+- **Punctuation between letters.** Only marks that touch a number are compared, so `3 m/s` and
+  `3 m·s` match.

@@ -38,8 +38,15 @@
 #     normalised source or FAIL; when present they are reported as SKIP, not
 #     PASS, because a short string can match by chance. A quote with no
 #     verified span (all short or empty) FAILs, as does a ledger with no quotes.
-#   - A number at either end of a span must end where the source number ends:
-#     "70" does not match inside "170" or "70.5".
+#   - NUMBERS — a span holding a numeral (an ASCII digit, or a glyph such as ², ٢, ½)
+#     passes only at a normalised hit where its numbers agree with the source's in
+#     raw form (_match / _hit_ok): the same whole tokens ("70" is not "170", "70.5"
+#     or "7.0"), the same SIGNIFICANT_MARKS in the whole run of marks beside them
+#     ("-12" is not "12", "> − 12" is not "< − 12", "1.2%" is not "1.2‰"; brackets and
+#     quotation marks there are ignored), the same marks between
+#     two numbers ("1/2" is not "1 2"), and no joining mark carrying an edge number
+#     on in the source ("1" from "1/2" fails). A span whose numerals all vanish
+#     under norm ("٢") is found as written and is SKIP at best.
 #
 # Provenance stamp: --stamp records each ledger's source/extract sha256 + verdict
 # in its frontmatter, so the local-only quote-check result becomes a committed
@@ -57,24 +64,35 @@
 from __future__ import annotations
 
 import argparse
+import bisect
 import datetime as dt
+import functools
 import hashlib
+import html
 import json
+import os
 import re
 import subprocess
 import sys
 import unicodedata
 from pathlib import Path
+from typing import NamedTuple
 
 LITERATURE_DIR = Path(__file__).resolve().parent
+if str(LITERATURE_DIR) not in sys.path:
+    sys.path.insert(0, str(LITERATURE_DIR))
+from html_render import EXTRACTOR_VERSION  # noqa: E402  (parser-free)
+
 LEDGER_DIR = LITERATURE_DIR / "verified_claims"
 EXTRACTED_DIR = LITERATURE_DIR / "extracted"
 # Per-ledger verification run-records live here (committed, auditable in PRs/CI);
 # the raw corpus they reference stays git-ignored. See write_run_record().
 RUN_DIR_NAME = "_runs"
 
-VERIFIER_VERSION = "2"   # bump to mark older stamps as a prior verifier's;
-                         # v2 added body_sha256 (binds the ledger's own text)
+# The version of the matching and binding rules a stamp's verdict was reached under.
+# check_manifest rejects a stamp of any lower version: its verdict may rest on rules
+# this version does not apply, so any rule that can alter a verdict needs a new version.
+VERIFIER_VERSION = "4"
 
 # Stamp keys, read/written as flat frontmatter scalars (no PyYAML in the kit).
 # body_sha256 hashes the ledger text below the frontmatter — the quotes
@@ -84,11 +102,12 @@ STAMP_KEYS = ("source_sha256", "extract_sha256", "body_sha256", "verifier_versio
               "verified_verdict", "verified_date")
 FRONTMATTER_LINE_RE = re.compile(r"^([A-Za-z0-9_]+):\s*(.*?)\s*$")
 
-# Never add to STAMP_FIELDS and never bump VERIFIER_VERSION to mark it: a ledger
-# stamped before this existed has no sidecar and cannot get one once its
-# git-ignored corpus is gone, so either would fail it permanently. Absent = unproven.
+# Optional in the frontmatter: a ledger stamped before the sidecar existed has
+# none and cannot get one once its git-ignored corpus is gone. Absent = unproven.
 EXTRACT_SOURCE_SUFFIX = ".source.sha256"
 EXTRACT_SOURCE_KEY = "extract_source_sha256"
+# The sidecar line naming the extractor version that laid the extract out.
+EXTRACTOR_VERSION_KEY = "extractor_version"
 
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
@@ -167,35 +186,352 @@ def norm_with_positions(s: str) -> tuple[str, list[int]]:
     return "".join(out), positions
 
 
-def _number_continues(raw: str, i: int, step: int) -> bool:
-    """True if the number whose edge digit is raw[i] goes on in direction
-    `step`: another digit, or a decimal/thousands separator then a digit."""
-    j = i + step
-    if not 0 <= j < len(raw):
+# --- numbers: whole tokens, compared in the raw text at each normalised hit ---------
+# norm() drops every sign, decimal point and separator, so `1.25` and `125`, or `-12`
+# and `12`, normalise alike. A span holding a numeral is therefore found by the
+# normalised search and then accepted only where its numbers agree with the source's
+# in raw form: the same tokens, the same marks beside them, and no joining mark that
+# carries the number on past the span's edge.
+
+MINUS_LIKES = "-‐‑‒–−"      # - ‐ ‑ ‒ – −
+GROUPING_SPACES = "   "               # no-break, thin, narrow no-break
+# Marks that change what a number says; any other punctuation beside a number
+# (brackets, quotation marks, primes, commas, full stops, colons) is not compared.
+SIGNIFICANT_MARKS = frozenset("-+±∓<>≤≥=≠≈∼~%‰‱/∕×÷·^")
+# Marks that can join a number to a following or preceding one at a span's edge.
+JOINING_MARKS = frozenset("-+±∓/∕×÷·^")
+# Characters that may open a span before its first number without making the source's
+# assignment `=` part of the comparison.
+SIGNS = frozenset(MINUS_LIKES + "+±∓")
+EN_DASH = "–"
+# Marks that can close an operand, so a spaced dash after one is prose, not a sign.
+OPERAND_ENDS = frozenset("%‰‱)]}.,;")
+# A hyphen-minus, hyphen or en dash with whitespace on both sides reads as prose at a
+# span's edge; the minus sign always joins.
+PROSE_DASHES = frozenset("-‐–")
+COMPARATOR_PAIRS = ((">=", "≥"), ("<=", "≤"), ("!=", "≠"))
+
+_MINUS_TO_ASCII = str.maketrans({ch: "-" for ch in MINUS_LIKES})
+_DROP_GROUPING = str.maketrans({ch: None for ch in GROUPING_SPACES})
+# A number's body, ASCII digits only: an optional leading point (not after a digit),
+# digits, then decimal or thousands parts (a grouping space takes exactly three
+# digits), then an optional exponent whose sign may be any minus-like or `+`.
+NUMBER_BODY_RE = re.compile(
+    r"(?:(?<![0-9])\.)?[0-9]+"
+    rf"(?:[.,][0-9]+|[{GROUPING_SPACES}][0-9]{{3}}(?![0-9]))*"
+    rf"(?:[eE][{re.escape(MINUS_LIKES)}+]?[0-9]+)?")
+NON_ASCII_RE = re.compile(r"[^\x00-\x7f]")
+
+
+class _Token(NamedTuple):
+    """One number in raw text: [start, end) covers its body only (no sign), kind is
+    "ascii" (it holds an ASCII digit) or "glyph", canon is what pairs compare."""
+    start: int
+    end: int
+    kind: str
+    canon: str
+
+
+@functools.lru_cache(maxsize=None)
+def _is_glyph_numeral(ch: str) -> bool:
+    """A numeral other than an ASCII digit: a character with a Unicode numeric value
+    (٢, Ⅳ, ½) or whose compatibility form holds an ASCII digit (², ①)."""
+    if ch.isascii():
         return False
-    if raw[j].isdigit():
+    if unicodedata.numeric(ch, None) is not None:
         return True
-    k = j + step
-    return raw[j] in ".," and 0 <= k < len(raw) and raw[k].isdigit()
+    return any("0" <= c <= "9" for c in unicodedata.normalize("NFKD", ch))
 
 
-def _found(needle: str, hay: str, raw: str | None,
+def _is_numeral(ch: str) -> bool:
+    return "0" <= ch <= "9" or _is_glyph_numeral(ch)
+
+
+def _is_alnum(ch: str) -> bool:
+    return ch.isalnum() or _is_glyph_numeral(ch)
+
+
+def has_numeral(text: str) -> bool:
+    """Does text hold an ASCII digit or a glyph numeral? Only such a span goes through
+    the numeric comparison; any other span is matched by the normalised search alone."""
+    return (any("0" <= ch <= "9" for ch in text)
+            or any(_is_glyph_numeral(m.group()) for m in NON_ASCII_RE.finditer(text)))
+
+
+def _canon_body(body: str) -> str:
+    """A number body as compared: grouping spaces removed, the exponent marker as `e`,
+    its minus-like sign as `-`. A decimal point and a comma are never equated."""
+    body = body.translate(_DROP_GROUPING)
+    for i, ch in enumerate(body):
+        if ch in "eE":
+            exponent = body[i + 1:]
+            if exponent[:1] in MINUS_LIKES:
+                exponent = "-" + exponent[1:]
+            return body[:i] + "e" + exponent
+    return body
+
+
+def _numbers(text: str) -> list[_Token]:
+    """Every number in raw text, in order. ASCII bodies come from NUMBER_BODY_RE; each
+    glyph numeral is a token of its own, and one touching another token joins it
+    (`3٢` is one token, unequal to `3`)."""
+    pieces = [(m.start(), m.end(), "ascii", _canon_body(m.group()))
+              for m in NUMBER_BODY_RE.finditer(text)]
+    pieces += [(m.start(), m.end(), "glyph", m.group())
+               for m in NON_ASCII_RE.finditer(text) if _is_glyph_numeral(m.group())]
+    tokens: list[_Token] = []
+    for start, end, kind, canon in sorted(pieces):
+        last = tokens[-1] if tokens else None
+        if last is not None and last.end == start and "glyph" in (last.kind, kind):
+            joined = "ascii" if "ascii" in (last.kind, kind) else "glyph"
+            tokens[-1] = _Token(last.start, end, joined, last.canon + canon)
+        else:
+            tokens.append(_Token(start, end, kind, canon))
+    return tokens
+
+
+@functools.lru_cache(maxsize=8)
+def _source_numbers(raw: str) -> tuple[tuple[_Token, ...], tuple[int, ...], tuple[int, ...]]:
+    """The source's tokens with their start and end offsets, computed once per extract."""
+    tokens = tuple(_numbers(raw))
+    return (tokens, tuple(token.start for token in tokens),
+            tuple(token.end for token in tokens))
+
+
+def _canon_marks(run: str) -> str:
+    """A run of marks as compared: `>=` `<=` `!=` read as `≥` `≤` `≠`, and every
+    minus-like as `-`."""
+    for pair, mark in COMPARATOR_PAIRS:
+        run = run.replace(pair, mark)
+    return run.translate(_MINUS_TO_ASCII)
+
+
+def _significant(run: str) -> str:
+    """The marks of a run that are compared, whitespace removed before `>=` and the
+    like are read, so `> − 12` keeps both its comparator and its sign."""
+    return "".join(ch for ch in _canon_marks(_strip_space(run)) if ch in SIGNIFICANT_MARKS)
+
+
+def _prose_dash(text: str, j: int) -> bool:
+    """Is text[j], read after a number, a hyphen-minus, hyphen or en dash standing
+    between two clauses? It must have whitespace (or the end of a trimmed span) after
+    it, and whitespace before it with an operand end (`70 – 12`, `70% – 12`) before
+    that. After `=`, a comparator or another mark, the dash is a sign (`70 = - 12`).
+    Before a number it is never read as prose."""
+    if text[j] not in PROSE_DASHES:
+        return False
+    if j + 1 < len(text) and not text[j + 1].isspace():
+        return False
+    k = j - 1
+    if k < 0 or not text[k].isspace():
+        return False
+    while k >= 0 and text[k].isspace():
+        k -= 1
+    return k >= 0 and (_is_alnum(text[k]) or text[k] in OPERAND_ENDS)
+
+
+def _run_before(text: str, i: int) -> str:
+    """Everything between the previous alphanumeric character and offset i: the whole
+    local run of marks, across whitespace and line breaks. A dash here is always read
+    as a sign: a word or a heading before `- 12` cannot show it is prose."""
+    j = i - 1
+    while j >= 0 and not _is_alnum(text[j]):
+        j -= 1
+    return text[j + 1:i]
+
+
+def _run_after(text: str, i: int, stop_at_newline: bool = False,
+               stop_at_prose_dash: bool = False) -> tuple[str, int]:
+    """(run, end): everything from offset i to the next alphanumeric character, and the
+    offset where it ends. With stop_at_newline a line break also ends the run, and
+    with stop_at_prose_dash a spaced prose dash (`70% – 12 withdrew`) does."""
+    j = i
+    while j < len(text) and not _is_alnum(text[j]):
+        if stop_at_newline and text[j] == "\n":
+            break
+        if stop_at_prose_dash and _prose_dash(text, j):
+            break
+        j += 1
+    return text[i:j], j
+
+
+def _joins(text: str, j: int) -> bool:
+    """Is text[j], after a number, a joining mark? A prose dash between two clauses is
+    not."""
+    if _prose_dash(text, j):
+        return False
+    return _canon_marks(text[j]) in JOINING_MARKS
+
+
+def _continues(text: str, i: int, step: int, joined: bool = False) -> bool:
+    """Does the number whose edge is at offset i go on in direction `step`? Walk to the
+    next alphanumeric character, stopping at a line break, and walking forward at a
+    prose dash; the number continues if a joining mark was passed and the character
+    reached is a numeral (`1` in `1 / (-2)`, `70` in `70% ± 2%`). `joined` carries a
+    joining mark already read before offset i. Walking back, every dash joins."""
+    forward = step > 0
+    j = i if forward else i - 1
+    while 0 <= j < len(text):
+        ch = text[j]
+        if ch == "\n" or (forward and _prose_dash(text, j)):
+            return False
+        if _is_alnum(ch):
+            return joined and _is_numeral(ch)
+        if not ch.isspace() and (_joins(text, j) if forward
+                                 else _canon_marks(ch) in JOINING_MARKS):
+            joined = True
+        j += step
+    return False
+
+
+def _has_letter(text: str) -> bool:
+    return any("a" <= c <= "z" for c in norm(text))
+
+
+def _strip_space(text: str) -> str:
+    return "".join(ch for ch in text if not ch.isspace())
+
+
+def _hit_tokens(raw: str, a: int, b: int, n_lead: int, n_trail: int) -> list[_Token] | None:
+    """The source tokens a hit covers: those overlapping raw[a..b], plus `n_lead` tokens
+    before and `n_trail` after it for the numeral glyphs norm drops at the span's
+    edges. Such an edge token must touch the hit with no alphanumeric character, and
+    nothing norm keeps, between, else None. Reads only the tokens it returns, and each
+    gap only up to the first character that ends it, which lies before the next hit,
+    so a hit costs the same however long the source is."""
+    tokens, starts, ends = _source_numbers(raw)
+    first = bisect.bisect_right(ends, a)
+    last = bisect.bisect_right(starts, b)
+    if first - n_lead < 0 or last + n_trail > len(tokens):
+        return None
+    lead = tokens[first - n_lead:first]
+    trail = tokens[last:last + n_trail]
+    lead_gaps = zip([t.end for t in lead], [t.start for t in lead[1:]] + [a])
+    trail_gaps = zip([b + 1] + [t.end for t in trail[:-1]], [t.start for t in trail])
+    for gap_start, gap_end in reversed(list(lead_gaps)):
+        if any(_ends_gap(raw[k]) for k in range(gap_end - 1, gap_start - 1, -1)):
+            return None
+    for gap_start, gap_end in trail_gaps:
+        if any(_ends_gap(raw[k]) for k in range(gap_start, gap_end)):
+            return None
+    return [*lead, *tokens[first:last], *trail]
+
+
+def _ends_gap(ch: str) -> bool:
+    """May ch not stand between an edge glyph and its hit? An alphanumeric character
+    (`α` included) or one norm keeps (`™`) may not."""
+    return _is_alnum(ch) or bool(norm(ch))
+
+
+def _hit_ok(span: str, span_tokens: list[_Token], raw: str, a: int, b: int,
+            n_lead: int = 0, n_trail: int = 0) -> bool:
+    """Do the numbers of `span` (already trimmed) agree with the source at the hit whose
+    first and last normalised characters sit at raw[a] and raw[b]? `n_lead` and
+    `n_trail` count the span's edge tokens that norm drops (`٢` in `consisted of ٢`)."""
+    hit_tokens = _hit_tokens(raw, a, b, n_lead, n_trail)
+    if hit_tokens is None or len(hit_tokens) != len(span_tokens) or any(
+            (q.kind, q.canon) != (s.kind, s.canon) for q, s in zip(span_tokens, hit_tokens)):
+        return False
+
+    q0, s0 = span_tokens[0], hit_tokens[0]
+    lead_in = span[:q0.start]
+    quote_run = _run_before(span, q0.start)
+    source_run_start = s0.start - len(_run_before(raw, s0.start))
+    quote_prefix = _significant(quote_run)
+    source_prefix = _significant(raw[source_run_start:s0.start])
+    if "=" not in quote_prefix and all(ch.isspace() or ch in SIGNS for ch in lead_in):
+        # A span starting at its value (`0.03` from `p = 0.03`) leaves the assignment
+        # outside the excerpt; any other mark there still changes the value.
+        source_prefix = source_prefix.replace("=", "")
+    if quote_prefix != source_prefix:
+        return False
+    # An en dash between clauses (`study – 12 patients`) is punctuation, not a minus:
+    # the quote must copy it rather than write a minus sign.
+    if (quote_run.count(EN_DASH)
+            < sum(1 for k in range(source_run_start, s0.start)
+                  if raw[k] == EN_DASH and _prose_dash(raw, k))):
+        return False
+    starts_at_number = not any(_is_alnum(ch) for ch in lead_in)
+    if starts_at_number and not quote_prefix and _continues(raw, s0.start, -1):
+        return False
+
+    pairs = list(zip(span_tokens, hit_tokens))
+    for (q, s), (q_next, s_next) in zip(pairs, pairs[1:]):
+        between = span[q.end:q_next.start]
+        if not _has_letter(between):
+            gap_quote = _canon_marks(_strip_space(between))
+            if gap_quote != _canon_marks(_strip_space(raw[s.end:s_next.start])):
+                return False
+            continue
+        if _significant(_run_after(span, q.end)[0]) != _significant(_run_after(raw, s.end)[0]):
+            return False
+        if (_significant(_run_before(span, q_next.start))
+                != _significant(_run_before(raw, s_next.start))):
+            return False
+
+    q_last, s_last = pairs[-1]
+    tail = span[q_last.end:]
+    if not tail:
+        return not _continues(raw, s_last.end, 1)
+    quote_suffix = _significant(_run_after(span, q_last.end, stop_at_prose_dash=True)[0])
+    if any(_is_alnum(ch) for ch in tail):
+        return quote_suffix == _significant(
+            _run_after(raw, s_last.end, stop_at_prose_dash=True)[0])
+    source_run, run_end = _run_after(raw, s_last.end, stop_at_newline=True,
+                                     stop_at_prose_dash=True)
+    # A joining mark the quoted suffix consumed (`70 ±`, `1/`) still joins.
+    consumed_join = any(not raw[k].isspace() and _joins(raw, k)
+                        for k in range(s_last.end, run_end))
+    return (quote_suffix == _significant(source_run)
+            and not _continues(raw, run_end, 1, joined=consumed_join))
+
+
+def _glyph_span_found(span: str, raw: str) -> bool:
+    """A span whose numerals all vanish under norm (`٢`, `٢/٣`): found where it occurs
+    as written with no numeral touching either end. Its sign or fraction context is
+    not checked, and the caller never counts it as verified."""
+    start = raw.find(span)
+    while start != -1:
+        end = start + len(span)
+        if not ((start > 0 and _is_numeral(raw[start - 1]))
+                or (end < len(raw) and _is_numeral(raw[end]))):
+            return True
+        start = raw.find(span, start + 1)
+    return False
+
+
+def _match(span: str, needle: str, hay: str, raw: str | None,
            positions: list[int] | None) -> bool:
-    """Is needle in hay? Normalisation strips word boundaries, so a needle
-    that starts or ends with a digit could match inside a longer number
-    ("70" in "170", "70.5"). With the raw text and position map, such a hit
-    counts only where the source number ends where the quoted one does."""
-    if raw is None or positions is None or not (
-            needle[0].isdigit() or needle[-1].isdigit()):
+    """Is `span` (whose norm is `needle`) in the source? A span without a numeral is
+    matched by `needle in hay` alone. One with a numeral needs the raw source and its
+    position map, without which it does not match; every normalised hit is then
+    tried in turn until one passes _hit_ok, so a later faithful hit still counts."""
+    if not has_numeral(span):
         return needle in hay
+    if raw is None or positions is None or len(positions) != len(hay):
+        return False
+    span = span.strip()
+    if not needle:
+        return _glyph_span_found(span, raw)
+    span_tokens = _numbers(span)
+    _, span_positions = norm_with_positions(span)
+    n_lead = sum(1 for t in span_tokens if t.end <= span_positions[0])
+    n_trail = sum(1 for t in span_tokens if t.start > span_positions[-1])
     start = hay.find(needle)
     while start != -1:
-        first, last = positions[start], positions[start + len(needle) - 1]
-        if not (needle[0].isdigit() and _number_continues(raw, first, -1)) and \
-                not (needle[-1].isdigit() and _number_continues(raw, last, 1)):
+        if _hit_ok(span, span_tokens, raw, positions[start],
+                   positions[start + len(needle) - 1], n_lead, n_trail):
             return True
         start = hay.find(needle, start + 1)
     return False
+
+
+def quote_in_text(quote: str, text: str) -> bool:
+    """Is the whole quote found, contiguously, in `text` under the quote check's
+    matching rules (numbers included)? The unit gate's test of a quote against one
+    unit's text."""
+    hay, positions = norm_with_positions(text)
+    return _match(quote, norm(quote), hay, text, positions)
 
 
 def letters(s: str) -> str:
@@ -229,16 +565,22 @@ def classify_span(span: str, hay: str, hay_letters: str, hay_mathless: str,
     PASS, but a miss is still a miss: absent from the source, it FAILs, so a
     short invented quote cannot pass by being skipped.
 
-    Given `raw` and `positions` (from norm_with_positions), a number at either
-    end of the span must not continue in the source (see _found)."""
+    A span holding a numeral is matched by _match against `raw` and `positions`
+    (from norm_with_positions) and FAILs without them. A span whose numerals all
+    vanish under norm (`٢`) is found as written or FAILs; found, it is SKIP, never
+    verified on its own."""
     needle = norm(span)
     if not needle:
-        return "EMPTY"
+        if not has_numeral(span):
+            return "EMPTY"
+        return "SKIP" if _match(span, needle, hay, raw, positions) else "FAIL"
     if len(needle) < MIN_SEGMENT_CHARS:
-        return "SKIP" if _found(needle, hay, raw, positions) else "FAIL"
-    if _found(needle, hay, raw, positions):
+        return "SKIP" if _match(span, needle, hay, raw, positions) else "FAIL"
+    if _match(span, needle, hay, raw, positions):
         return "PASS"
-    if re.search(r"\d", span):
+    # Tested on both forms: normalising turns `²` into `2` but drops a digit such as
+    # `٢`, and neither may reach the letters-only fallback that drops digits.
+    if has_numeral(span) or re.search(r"\d", span) or re.search(r"\d", needle):
         return "FAIL"
     if letters(span) in hay_letters:
         return "PASS*"
@@ -248,17 +590,124 @@ def classify_span(span: str, hay: str, hay_letters: str, hay_mathless: str,
     return "FAIL"
 
 
+QUOTE_LINE_RE = re.compile(r"^ {0,3}>")
+# A fence or an HTML block start at any depth: after blockquote markers, a list
+# marker, or indentation. An autolink such as <https://…> is not an HTML start.
+_CONTAINER = r"^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?[ \t>]*"
+FENCE_LIKE_RE = re.compile(_CONTAINER + r"(`{3,}|~{3,})")
+HTML_LIKE_RE = re.compile(_CONTAINER + r"<(?:[A-Za-z][A-Za-z0-9-]*(?=[\s/>]|$)|/[A-Za-z]|[!?])")
+COMMENT_OPEN_RE = re.compile(r"^ {0,3}<!--")
+
+
+def frontmatter_end(lines: list[str]) -> int:
+    """Index of the first body line: past a frontmatter block opened by `---` on
+    the first line and closed by the next `---`, else 0. Frontmatter is metadata,
+    never ledger body, and parser state must not carry out of it."""
+    if not lines or lines[0].strip() != "---":
+        return 0
+    return next((i + 1 for i in range(1, len(lines)) if lines[i].strip() == "---"), 0)
+
+
+def _line_kinds(lines: list[str]) -> list[str]:
+    """Per line: "frontmatter", "text", "code" (fenced or indented) or "comment"
+    (a top-level `<!-- -->` HTML comment, which renders as nothing)."""
+    start = frontmatter_end(lines)
+    out: list[str] = ["frontmatter"] * start
+    fence: tuple[str, int] | None = None
+    in_comment = False
+    prev_blank, in_indented = True, False
+    for raw in lines[start:]:
+        line = raw.expandtabs(4)
+        stripped = line.strip()
+        if in_comment:
+            out.append("comment")
+            in_comment = "-->" not in line
+            prev_blank = False
+            continue
+        m = FENCE_LIKE_RE.match(line)
+        if fence is not None:
+            out.append("code")
+            if (m and m.group(1)[0] == fence[0] and len(m.group(1)) >= fence[1]
+                    and not line[m.end():].strip()):
+                fence = None
+            prev_blank = False
+            continue
+        if m and not (m.group(1)[0] == "`" and "`" in line[m.end():]):
+            fence = (m.group(1)[0], len(m.group(1)))
+            out.append("code")
+            prev_blank = in_indented = False
+            continue
+        if COMMENT_OPEN_RE.match(line):
+            out.append("comment")
+            in_comment = "-->" not in line[line.index("<!--") + 4:]
+            prev_blank = in_indented = False
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if stripped and indent >= 4 and (prev_blank or in_indented):
+            out.append("code")
+            in_indented, prev_blank = True, False
+            continue
+        out.append("text")
+        if stripped:
+            in_indented = False
+        prev_blank = not stripped
+    return out
+
+
+def code_flags(lines: list[str]) -> list[bool]:
+    """Per-line flag: True where Markdown renders the line as code or as a top-level
+    HTML comment, so it can carry no quotation, field or heading. The one definition
+    every reader of a ledger resolves through; frontmatter counts as non-body too.
+    `markup_problems` rejects every ledger whose layout it could misread."""
+    return [kind != "text" for kind in _line_kinds(lines)]
+
+
+def text_lines(path: Path) -> list[tuple[int, str]]:
+    """(1-based line number, line) for each line of a ledger that Markdown renders as
+    text: the only lines a field, marker or declaration may be read from."""
+    lines = Path(path).read_text(encoding="utf-8", errors="ignore").splitlines()
+    return [(n, line) for n, (line, kind) in enumerate(zip(lines, _line_kinds(lines)), 1)
+            if kind == "text"]
+
+
+def markup_problems(lines: list[str]) -> list[str]:
+    """The lines that make a ledger unreadable: a code fence at any depth, or raw
+    HTML other than a top-level `<!-- -->` comment. Whether a `>` line inside a
+    list, blockquote or HTML block is a quotation depends on container rules no
+    reader here follows, so the grammar forbids these outright; examples of the
+    grammar belong in documentation, not in a ledger. Frontmatter is not read."""
+    kinds = _line_kinds(lines)
+    problems: list[str] = []
+    for n in range(len(lines)):
+        line = lines[n].expandtabs(4)
+        if kinds[n] in ("comment", "frontmatter"):
+            continue
+        if FENCE_LIKE_RE.match(line):
+            problems.append(f"line {n + 1}: a code fence")
+        elif HTML_LIKE_RE.match(line):
+            problems.append(f"line {n + 1}: raw HTML")
+    return problems
+
+
+def is_quote_line(line: str) -> bool:
+    """A blockquote line: `>` after at most three spaces. Deeper indentation is a
+    paragraph continuation or code, never a quotation."""
+    return QUOTE_LINE_RE.match(line.expandtabs(4)) is not None
+
+
 def extract_quotes(ledger_path: Path) -> tuple[list[str], int]:
     """Return (quotes, n_notes). A quote line is a blockquote whose text opens
     with a double-quote; the quote is the text between that and the last
     double-quote on the line. Any other blockquote line is an editorial note
-    (counted, not returned), including a note that quotes a phrase mid-line."""
+    (counted, not returned), including a note that quotes a phrase mid-line. A
+    line Markdown renders as code is neither: it shows the grammar."""
     quotes: list[str] = []
     n_notes = 0
-    for line in ledger_path.read_text(encoding="utf-8").splitlines():
-        stripped = line.lstrip()
-        if not stripped.startswith(">"):
+    lines = ledger_path.read_text(encoding="utf-8").splitlines()
+    for line, code in zip(lines, code_flags(lines)):
+        if code or not is_quote_line(line):
             continue
+        stripped = line.lstrip()
         body = BLOCKQUOTE_RE.match(stripped).group(1).strip()
         if not body:
             continue
@@ -277,21 +726,25 @@ def quote_text(body: str) -> str | None:
     it, so the verifier and the tools that pin spans to quotes cannot read
     the same line differently. A line that opens a quotation and never closes
     it is still a quote, checked to the end of the line, so a missing closing
-    mark cannot turn quoted text into an unchecked note."""
+    mark cannot turn quoted text into an unchecked note. HTML entities are
+    decoded, as Markdown renders them: `&amp;` is checked as `&`."""
     body = body.strip()
     idx = [i for i, ch in enumerate(body) if ch in DOUBLE_QUOTES]
     if not idx or idx[0] != 0:
         return None
-    return body[1:idx[-1]] if len(idx) >= 2 else body[1:]
+    return html.unescape(body[1:idx[-1]] if len(idx) >= 2 else body[1:])
 
 
 def check_ledger(key: str, ledger_path: Path,
                  extracted_dir: Path = EXTRACTED_DIR,
-                 log: list[str] | None = None) -> dict[str, int]:
+                 log: list[str] | None = None,
+                 extract_bytes: bytes | None = None) -> dict[str, int]:
     """Verify one ledger. Returns a tally dict keyed by verdict
     (pass / pass_star / pass_tilde / fail / skip / notes). If `log` is given,
     every emitted line is also appended to it — the run-record (write_run_record)
-    hashes that transcript so a verdict is reproducible-on-audit."""
+    hashes that transcript so a verdict is reproducible-on-audit. extract_bytes,
+    when given, is the extract to check instead of the file, so a stamp can check,
+    compare and hash one snapshot."""
     def emit(msg: str) -> None:
         print(msg)
         if log is not None:
@@ -301,12 +754,14 @@ def check_ledger(key: str, ledger_path: Path,
              "fail": 0, "skip": 0, "notes": 0}
     extract_path = extracted_dir / f"{key}.txt"
     emit(f"=== {key} ===")
-    if not extract_path.exists():
+    if extract_bytes is None and not extract_path.exists():
         emit(f"  [FAIL] missing extract: {extract_path}")
         tally["fail"] += 1
         return tally
 
-    raw = extract_path.read_text(encoding="utf-8")
+    # Decoded as read_text would, universal newlines included.
+    raw = (extract_path.read_text(encoding="utf-8") if extract_bytes is None
+           else extract_bytes.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n"))
     hay, positions = norm_with_positions(raw)
     hay_letters, hay_mathless = letters(raw), mathless(raw)
     quotes, n_notes = extract_quotes(ledger_path)
@@ -315,6 +770,9 @@ def check_ledger(key: str, ledger_path: Path,
         emit(f"  [NOTE] {n_notes} unquoted blockquote line(s) skipped (editorial)")
     if not quotes:
         emit("  [FAIL]  no quoted blockquotes in ledger: nothing to verify")
+        tally["fail"] += 1
+    for problem in markup_problems(ledger_path.read_text(encoding="utf-8").splitlines()):
+        emit(f"  [FAIL]  {problem} (a ledger may carry no code example or raw HTML)")
         tally["fail"] += 1
 
     labels = {"PASS": ("pass", "[PASS]  "),
@@ -420,11 +878,317 @@ def verdict_for(tally: dict[str, int]) -> str:
     return "fail" if tally.get("fail", 0) else "pass"
 
 
+SOURCE_SUFFIXES = (".pdf", ".html", ".htm", ".xml")
+
+
+def source_path_problem(rel: str) -> str | None:
+    """Why `rel` cannot name a ledger's source, read from its text alone, so the gates
+    that run without the corpus apply it to a committed stamp: a plain path from the
+    project root, written with `/`, to a .pdf, .html, .htm or .xml file outside the
+    folders Ledger derives or writes. A backslash is refused rather than translated,
+    because on POSIX it is part of a filename and the readers would open another file."""
+    parts = rel.split("/")
+    if "<" in rel or ">" in rel:
+        return (f"file: {rel!r} reads as the unfilled template value; name the source "
+                "file itself")
+    if ("\\" in rel or rel != rel.strip() or rel.startswith("/")
+            or any(part in ("", ".", "..") for part in parts)):
+        return f"file: {rel!r} must be a plain path from the project root, written with '/'"
+    folded = [part.casefold() for part in parts]
+    if folded[:2] in (["literature", "extracted"], ["literature", "verified_claims"]):
+        return f"file: {rel!r} names a file Ledger derives or writes, not a source"
+    if not folded[-1].endswith(SOURCE_SUFFIXES):
+        return f"file: {rel!r} is not a .pdf, .html, .htm or .xml source"
+    return None
+
+
+def source_binding_problem(rel: str, repo_root: Path, extracted_dir: Path) -> str | None:
+    """Why a ledger's `file:` cannot stand as its source, or None. Beyond the path's
+    shape, no component may be a link, and the file may not be one of the extracts or
+    ledgers under another name (a hard link): a source that is an extract re-extracts to
+    itself, and one that is a ledger contains its own quotations, so either would let
+    the quote check compare Ledger's own output with itself."""
+    if problem := source_path_problem(rel):
+        return problem
+    source = repo_root
+    for part in rel.split("/"):
+        source = source / part
+        if source.is_symlink():
+            return (f"file: {rel!r} passes through a link "
+                    f"({source.relative_to(repo_root).as_posix()}); bind the file itself")
+    try:
+        status = source.stat()
+    except OSError:
+        return None
+    if status.st_nlink < 2:
+        return None
+    # A path that does not exist (a folder not created yet, an entry gone since the
+    # listing) cannot be the same file, so only other read errors leave a doubt.
+    unreadable: list[OSError] = []
+
+    def note(exc: OSError) -> None:
+        if not isinstance(exc, FileNotFoundError):
+            unreadable.append(exc)
+
+    for folder in (Path(extracted_dir), repo_root / "literature" / "verified_claims"):
+        for parent, _dirs, names in os.walk(folder, onerror=note):
+            for name in names:
+                other = Path(parent) / name
+                try:
+                    same = os.path.samestat(status, other.stat(follow_symlinks=False))
+                except OSError as exc:
+                    note(exc)
+                    continue
+                if same:
+                    shown = other.relative_to(folder.parent).as_posix()
+                    return f"file: {rel!r} is the same file as {shown}"
+    if unreadable:
+        return (f"file: {rel!r} has more than one name, and {len(unreadable)} path(s) under "
+                f"the extract or ledger folders could not be read to rule out that it is "
+                f"one of them ({unreadable[0]})")
+    return None
+
+
 def ledger_source_path(ledger_path: Path, repo_root: Path) -> Path | None:
-    """The source a ledger attests, from its `file:` frontmatter (repo-relative),
-    or None if unset."""
+    """The source a ledger attests: its `file:` (repo-relative) when it names one,
+    else the source unbound_source chooses, so the quote check, the extractor and
+    the citation gate read the same bytes. None when there is none to read."""
     rel = read_frontmatter(ledger_path).get("file", "")
-    return (repo_root / rel) if rel else None
+    if rel:
+        return repo_root / rel
+    return unbound_source(Path(ledger_path).parent.parent, Path(ledger_path).stem)[0]
+
+
+LEDGER_TEMPLATE_NAME = "TEMPLATE.md"
+
+# The key part of a citation token (citation_tokens.TOKEN_RE), in lower case: a ledger
+# whose name a token cannot spell would be listed by every gate and citable by none.
+LEDGER_KEY_RE = re.compile(r"[\w-]+")
+
+
+def _is_ledger_name(name: str) -> bool:
+    stem = name[:-3]
+    return (name.endswith(".md") and bool(LEDGER_KEY_RE.fullmatch(stem))
+            and stem == stem.lower() and stem != "template")
+
+
+def ledger_paths(claims_dir: Path) -> list[Path]:
+    """The ledgers in a verified_claims folder, sorted: each file named exactly
+    <key>.md with the key in lower case. Every reader lists and opens ledgers
+    through this and ledger_path, so on a case-insensitive filesystem no reader can
+    open `a.MD` as `a.md` while another lists only `*.md` and never sees it."""
+    if not Path(claims_dir).is_dir():
+        return []
+    return sorted(entry for entry in Path(claims_dir).iterdir()
+                  if _is_ledger_name(entry.name) and entry.is_file())
+
+
+def ledger_path(claims_dir: Path, key: str) -> Path | None:
+    """The ledger a key names, exactly verified_claims/<key>.md, or None."""
+    candidate = Path(claims_dir) / f"{key}.md"
+    return candidate if candidate in ledger_paths(claims_dir) else None
+
+
+def ledger_name_problems(claims_dir: Path) -> list[str]:
+    """Files in a verified_claims folder that look like ledgers but that no reader
+    takes as one, each with the rename that would make it one."""
+    out = []
+    for entry in sorted(Path(claims_dir).iterdir()) if Path(claims_dir).is_dir() else []:
+        name = entry.name
+        if (name == LEDGER_TEMPLATE_NAME or not name.casefold().endswith(".md")
+                or _is_ledger_name(name) or not entry.is_file()):
+            continue
+        key = name[:-3].lower()
+        if key == "template":
+            out.append(f"{name}: the name 'template' is the shipped {LEDGER_TEMPLATE_NAME}'s; "
+                       f"give this ledger its own key")
+        elif not LEDGER_KEY_RE.fullmatch(key):
+            out.append(f"{name}: not read as a ledger, since no citation token [@key:slug] "
+                       f"can spell its key; use only letters, digits, '_' and '-'")
+        else:
+            out.append(f"{name}: not read as a ledger, whose file is named <key>.md with the "
+                       f"key in lower case; rename it {key}.md")
+    return out
+
+
+DOI_HOSTS = ("doi.org", "dx.doi.org")
+PMC_HOSTS = ("pmc.ncbi.nlm.nih.gov", "ncbi.nlm.nih.gov", "europepmc.org")
+PMC_ARTICLE_PATH_RE = re.compile(
+    r"/(?:pmc/)?articles/(PMC\d+)|/article/PMC/(PMC\d+)", re.IGNORECASE)
+DEFAULT_PORTS = {"http": 80, "https": 443}
+ARXIV_HOSTS = ("arxiv.org", "export.arxiv.org")
+ARXIV_PATH_RE = re.compile(r"/(?:abs|pdf|html)/(.+?)(?:\.pdf)?", re.IGNORECASE)
+ARXIV_DOI_PREFIX = "10.48550/arxiv."
+ARXIV_VERSION_RE = re.compile(r"v\d+$")
+
+
+def _arxiv_id(arxiv: str) -> tuple[str, str]:
+    """An arXiv preprint, all its versions being one document, as arXiv's single DOI
+    for every version treats them."""
+    arxiv = ARXIV_VERSION_RE.sub("", arxiv.lower())
+    return (f"arxiv {arxiv}", f"arXiv {arxiv}")
+
+
+def _doi_ids(doi: str) -> list[tuple[str, str]]:
+    """A DOI, and for an arXiv DOI the arXiv identifier it names, so it matches the
+    arXiv abstract or PDF page of the same preprint."""
+    ids = [(f"doi {doi}", f"doi {doi}")]
+    if doi.startswith(ARXIV_DOI_PREFIX):
+        ids.append(_arxiv_id(doi.removeprefix(ARXIV_DOI_PREFIX)))
+    return ids
+
+
+def _filled(fm: dict[str, str], field: str) -> str:
+    """A frontmatter value, or "" when empty or still holding a <…> template token."""
+    value = (fm.get(field) or "").strip()
+    return "" if "<" in value else value
+
+
+def _pmcid(value: str) -> str:
+    value = value.upper()
+    return value if value.startswith("PMC") else "PMC" + value
+
+
+def _url_ids(url: str) -> list[tuple[str, str]]:
+    """A doi.org URL is its DOI and a PMC article page its PMCID (a file beneath the
+    page, such as a supplement, is not the article); any other URL is compared with the
+    scheme, the host's case, `www.`, a default port, the fragment and a trailing `/`
+    dropped, any other port and the path kept as written."""
+    import urllib.parse
+
+    try:
+        parts = urllib.parse.urlsplit(url if "//" in url else f"//{url}")
+        host = (parts.hostname or "").removeprefix("www.")
+        default = DEFAULT_PORTS.get(parts.scheme.lower())
+        port = f":{parts.port}" if parts.port and parts.port != default else ""
+    except ValueError:
+        return [(f"url {url}", f"url {url}")]
+    path = parts.path.rstrip("/")
+    if host in DOI_HOSTS and path:
+        return _doi_ids(urllib.parse.unquote(path.lstrip("/")).lower())
+    if host in ARXIV_HOSTS and (match := ARXIV_PATH_RE.fullmatch(path)):
+        return [_arxiv_id(match.group(1))]
+    if host in PMC_HOSTS and (match := PMC_ARTICLE_PATH_RE.fullmatch(path)):
+        pmcid = _pmcid(match.group(1) or match.group(2))
+        return [(f"pmcid {pmcid}", f"pmcid {pmcid}")]
+    located = f"{host}{port}{path}" + (f"?{parts.query}" if parts.query else "")
+    return [(f"url {located}", f"url {located}")]
+
+
+def _document_ids(ledger: Path) -> list[tuple[str, str]]:
+    """(identity, label) pairs a ledger gives its document. A DOI is case-insensitive by
+    definition. The source file
+    is the one `file:` binds, or with no `file:` the one unbound_source chooses; a file
+    on disk is identified by the file system, so two spellings of one file match on a
+    case-insensitive volume and two files match only if they are one."""
+    fm = read_frontmatter(ledger)
+    ids: list[tuple[str, str]] = []
+    doi = _filled(fm, "doi")
+    if "//" in doi:
+        ids.extend(pair for pair in _url_ids(doi) if pair[0].startswith(("doi ", "arxiv ")))
+    elif doi := doi.lower().removeprefix("doi:").strip():
+        ids.extend(_doi_ids(doi))
+    if pmcid := _filled(fm, "pmcid"):
+        ids.append((f"pmcid {_pmcid(pmcid)}", f"pmcid {_pmcid(pmcid)}"))
+    if url := _filled(fm, "url"):
+        ids.extend(_url_ids(url))
+    literature_dir = ledger.parent.parent
+    repo_root = literature_dir.parent
+    bound = _filled(fm, "file")
+    if not bound:
+        chosen, _problem = unbound_source(literature_dir, ledger.stem)
+        bound = chosen.relative_to(repo_root).as_posix() if chosen is not None else ""
+    if bound:
+        try:
+            stat = (repo_root / bound).stat()
+            ids.append((f"file {stat.st_dev}:{stat.st_ino}", f"file {bound}"))
+        except OSError:
+            ids.append((f"file {bound}", f"file {bound}"))
+    source = (fm.get("source_sha256") or "").strip().lower()
+    if HEX64_RE.match(source):
+        ids.append((f"source bytes {source}", f"source bytes {source[:12]}…"))
+    return ids
+
+
+def duplicate_document_problems(claims_dir: Path) -> list[str]:
+    """Ledgers that describe one document: two ledgers sharing a DOI, PMCID, URL,
+    source file or stamped source hash. A document ledgered twice splits its claims and
+    citations between two keys, which a naming convention cannot prevent, so this
+    names both.
+
+    A URL locates rather than identifies, and one page can hold several documents
+    (chapters of one book), so two ledgers sharing only a URL are not one document when
+    they name different DOIs or different PMCIDs."""
+    holders: dict[str, list[str]] = {}
+    labels: dict[str, str] = {}
+    strong: dict[str, dict[str, set[str]]] = {}
+    for ledger in ledger_paths(claims_dir):
+        ids = dict(_document_ids(ledger))
+        strong[ledger.name] = {kind: {i for i in ids if i.startswith(f"{kind} ")}
+                               for kind in ("doi", "pmcid")}
+        for doc_id, label in ids.items():
+            holders.setdefault(doc_id, []).append(ledger.name)
+            labels.setdefault(doc_id, label)
+
+    def distinct(a: str, b: str) -> bool:
+        return any(strong[a][kind] and strong[b][kind]
+                   and strong[a][kind].isdisjoint(strong[b][kind])
+                   for kind in ("doi", "pmcid"))
+
+    problems = []
+    for doc_id, names in holders.items():
+        if doc_id.startswith("url "):
+            groups = [[a, b] for i, a in enumerate(names) for b in names[i + 1:]
+                      if not distinct(a, b)]
+        else:
+            groups = [names] if len(names) > 1 else []
+        problems += [f"{' and '.join(group)} describe the same document "
+                     f"({labels[doc_id]}); keep one ledger for it" for group in groups]
+    return problems
+
+
+def unbound_source(literature_dir: Path, key: str) -> tuple[Path | None, str | None]:
+    """The source of a ledger that declares no `file:`: (path, None) when one is
+    chosen, (None, why) when one cannot be, and (None, None) when none is on disk.
+
+    The extractor, the quote check and the citation gate all take it from here, so
+    they cannot read different bytes for one key: the file named by the usable
+    REGISTER.tsv rows for exactly the key whose file is on disk, else the one file in
+    literature/ named <key> with an accepted suffix in any case. Rows naming
+    different files, or several key-named files, are refused until `file:` names
+    one; the choice must pass the source-binding rule."""
+    root, extracted = literature_dir.parent, literature_dir / "extracted"
+    register = literature_dir / "REGISTER.tsv"
+    rows = (register.read_text(encoding="utf-8").splitlines()[1:]
+            if register.is_file() else [])
+    registered: list[str] = []
+    for line in rows:
+        cols = line.split("\t")
+        if len(cols) < 9 or cols[0].lower() != key.lower() or not cols[1]:
+            continue
+        status = cols[8]
+        if not (status in ("verified", "downloaded") or status.startswith("duplicate_of:")):
+            continue
+        rel = f"{literature_dir.name}/{cols[1]}"
+        if (root / rel).is_file() and rel not in registered:
+            registered.append(rel)
+    if len(registered) > 1:
+        return None, (f"REGISTER.tsv names {len(registered)} files as the source of {key} "
+                      f"({', '.join(registered)}); name one with file:")
+    if registered:
+        problem = source_binding_problem(registered[0], root, extracted)
+        return (None, problem) if problem else (root / registered[0], None)
+    named = sorted(entry for entry in literature_dir.iterdir()
+                   if entry.stem == key and entry.suffix.casefold() in SOURCE_SUFFIXES
+                   and (entry.is_file() or entry.is_symlink())) if literature_dir.is_dir() else []
+    if not named:
+        return None, None
+    if len(named) > 1:
+        return None, (f"{len(named)} files could be the source of {key} ("
+                      f"{', '.join(entry.name for entry in named)}); name one with file:")
+    rel = f"{literature_dir.name}/{named[0].name}"
+    problem = source_binding_problem(rel, root, extracted)
+    return (None, problem) if problem else (named[0], None)
 
 
 def extract_source_sidecar(extract_path: Path) -> Path:
@@ -443,22 +1207,107 @@ def read_extract_source(extract_path: Path) -> str | None:
     return first[0].lower() if first and HEX64_RE.match(first[0].lower()) else None
 
 
+def read_extract_digest(extract_path: Path) -> str | None:
+    """The sha256 the extractor recorded for the extract it wrote (the sidecar's
+    `extract <sha256>` line), or None if absent or malformed."""
+    sidecar = extract_source_sidecar(extract_path)
+    if not sidecar.is_file():
+        return None
+    for line in sidecar.read_text(encoding="utf-8", errors="ignore").splitlines()[1:]:
+        parts = line.split()
+        if len(parts) == 2 and parts[0] == "extract" and HEX64_RE.match(parts[1].lower()):
+            return parts[1].lower()
+    return None
+
+
+def read_extractor_version(extract_path: Path) -> str | None:
+    """The extractor version the sidecar records (its `extractor_version` line), or
+    None if the sidecar or the line is absent."""
+    sidecar = extract_source_sidecar(extract_path)
+    if not sidecar.is_file():
+        return None
+    for line in sidecar.read_text(encoding="utf-8", errors="ignore").splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0] == EXTRACTOR_VERSION_KEY:
+            return parts[1]
+    return None
+
+
+def stale_extract_problem(key: str, extract_path: Path) -> str | None:
+    """Why an extract on disk cannot be checked, or None: its sidecar does not record
+    the current extractor version, so its text may be laid out differently from what
+    this kit's extractor writes (an HTML extract's bytes may change between versions).
+    Such a ledger is not checked; the extract must be made again from its source."""
+    if not extract_path.exists() or read_extractor_version(extract_path) == EXTRACTOR_VERSION:
+        return None
+    return (f"extract made by an older extractor — run extract_text.py {key} "
+            "(needs the source file)")
+
+
+def extract_origin_problem(source_path: Path | None, extract_path: Path) -> str | None:
+    """Why an extract cannot stand for the source it is checked against, or None.
+
+    With both on disk the quotes are checked against the extract, so it must be what
+    the source extracts to. The sidecar is a cache of that fact, trusted only when it
+    records both the source's and the extract's current sha256; otherwise the source
+    is extracted again and compared byte for byte, so a missing, malformed or
+    outdated sidecar cannot let an extract of other bytes pass. It guards against a
+    stale extract, not a sidecar written by hand to match one. With the source
+    absent the extract is all there is, and extract_only_keys reports it."""
+    if source_path is None or not source_path.is_file() or not extract_path.exists():
+        return None
+    if (read_extract_source(extract_path) == sha256_file(source_path)
+            and read_extract_digest(extract_path) == sha256_file(extract_path)):
+        return None
+    return reextract_problem(source_path, extract_path)
+
+
+def reextract_problem(source_path: Path, extract_path: Path,
+                      extract_bytes: bytes | None = None) -> str | None:
+    """None when extracting the source again reproduces the extract byte for byte
+    (extract_bytes if given, else the file); otherwise why the extract cannot be
+    tied to the source. The stamp records the extract's hash, so without this an
+    extract edited before stamping would be bound as though the source had produced
+    it."""
+    try:
+        from extract_text import extract_source
+    except ImportError as exc:
+        return (f"cannot re-extract {source_path.name} to confirm the extract ({exc}); "
+                "install the intake libraries")
+    try:
+        text = extract_source(source_path)
+    except Exception as exc:  # noqa: BLE001 — any parser failure means unconfirmed
+        return f"cannot re-extract {source_path.name} ({exc})"
+    expected = extract_path.read_bytes() if extract_bytes is None else extract_bytes
+    if text.encode("utf-8") != expected:
+        return (f"extracted/{extract_path.name} is not what {source_path.name} extracts "
+                "to; re-run extract_text.py, then --stamp")
+    return None
+
+
 def stamp_ledger(ledger_path: Path, extract_path: Path, source_path: Path,
-                 verdict: str, today: str | None = None) -> dict[str, str]:
+                 verdict: str, today: str | None = None,
+                 reextracted_from: str | None = None,
+                 extract_sha256: str | None = None,
+                 body_sha256: str | None = None) -> dict[str, str]:
     """Compute the binding fields and write them into the ledger frontmatter.
     body_sha256 is read before the write — upsert touches only the frontmatter,
-    so the body is identical either way."""
+    so the body is identical either way. reextracted_from is the sha256 of source
+    bytes that were just extracted again to exactly this extract: it is then both
+    the source hash and the extract's origin, so an outdated sidecar is not copied.
+    extract_sha256 and body_sha256, when given, are the hashes of the extract and
+    ledger body the verdict was reached on, recorded instead of rereading either."""
     kv = {
-        "source_sha256": sha256_file(source_path),
-        "extract_sha256": sha256_file(extract_path),
-        "body_sha256": sha256_text(ledger_body(ledger_path)),
+        "source_sha256": reextracted_from or sha256_file(source_path),
+        "extract_sha256": extract_sha256 or sha256_file(extract_path),
+        "body_sha256": body_sha256 or sha256_text(ledger_body(ledger_path)),
         "verifier_version": VERIFIER_VERSION,
         "verified_verdict": verdict,
         "verified_date": today or dt.date.today().strftime("%Y%m%d"),
     }
-    # Never default this to source_sha256 when the sidecar is absent — that
-    # fabricates the binding instead of recording it.
-    bound = read_extract_source(extract_path)
+    # Never default this to source_sha256 when the sidecar is absent and nothing
+    # was re-extracted — that fabricates the binding instead of recording it.
+    bound = reextracted_from or read_extract_source(extract_path)
     if bound:
         kv[EXTRACT_SOURCE_KEY] = bound
     upsert_frontmatter(ledger_path, kv)
@@ -562,13 +1411,32 @@ def binding_problems(fm: dict[str, str], key: str) -> list[str]:
     return []
 
 
+def extract_only_keys(ledgers: list[Path], extracted_dir: Path,
+                      repo_root: Path) -> list[str]:
+    """Ledgers whose quotes can be checked here only against their extract: the extract
+    is on disk but its source is not (none bound or chosen, refused, or absent), so
+    the source bytes are not re-hashed. Such a pass must not be reported as a recheck
+    against the source. With the source present, extract_origin_problem confirms the
+    extract instead. A stale extract (stale_extract_problem) is not listed: its
+    ledger was not checked at all."""
+    out = []
+    for ledger in sorted(ledgers, key=lambda p: p.stem):
+        source = ledger_source_path(ledger, repo_root)
+        extract = Path(extracted_dir) / f"{ledger.stem}.txt"
+        if stale_extract_problem(ledger.stem, extract):
+            continue
+        bound = read_frontmatter(ledger).get("file", "")
+        refused = bool(bound) and source_binding_problem(bound, repo_root, extracted_dir)
+        if extract.exists() and (source is None or refused or not source.is_file()):
+            out.append(ledger.stem)
+    return out
+
+
 def unbound_keys(claims_dir: Path) -> list[str]:
     """Stamped ledgers whose extract is tied to no source, sorted. Reportable,
     not a failure: they predate the sidecar and need their corpus to gain one."""
     out = []
-    for ledger in sorted(Path(claims_dir).glob("*.md")):
-        if ledger.stem == "TEMPLATE":
-            continue
+    for ledger in ledger_paths(claims_dir):
         fm = read_frontmatter(ledger)
         if fm.get("source_sha256") and not fm.get(EXTRACT_SOURCE_KEY):
             out.append(ledger.stem)
@@ -631,7 +1499,7 @@ def main(ledger_dir: Path = LEDGER_DIR,
         print(f"[ERROR] ledger dir not found: {ledger_dir}")
         return 2
 
-    ledgers = sorted(p for p in ledger_dir.glob("*.md") if p.stem != "TEMPLATE")
+    ledgers = ledger_paths(ledger_dir)
     if not ledgers:
         # An empty ledger directory is a valid project state (fresh subject,
         # nothing cited yet) — warn, don't abort the commit.
@@ -657,25 +1525,73 @@ def main(ledger_dir: Path = LEDGER_DIR,
     totals = {"pass": 0, "pass_star": 0, "pass_tilde": 0,
               "fail": 0, "skip": 0, "notes": 0}
     binding_problems: list[str] = []
+    refused = 0
     command = " ".join(sys.argv) if sys.argv else "verify_quotes.py"
     for ledger in ledgers:
         transcript: list[str] = []
-        tally = check_ledger(ledger.stem, ledger, extracted_dir, log=transcript)
+        extract = extracted_dir / f"{ledger.stem}.txt"
+        # Before the tally: a verdict reached on an extract laid out by another
+        # extractor version would be reported, or stamped, as this kit's.
+        if problem := stale_extract_problem(ledger.stem, extract):
+            print(f"[ERROR] {ledger.stem}: {problem}")
+            refused += 1
+            continue
+        source = ledger_source_path(ledger, repo_root)
+        # A stamp seals one snapshot: the tally, the comparison with a fresh
+        # extraction and the recorded hash all read these bytes; the source and
+        # the whole ledger file (its file: binding included) are hashed before and
+        # after, and the stamp records the body hash taken before the tally, so a
+        # file changed mid-run is refused, or shows as stale, rather than sealed
+        # under a verdict reached on other bytes.
+        snapshot = extract.read_bytes() if stamp and extract.is_file() else None
+        source_before = sha256_file(source) if stamp and source and source.is_file() else None
+        ledger_before = sha256_file(ledger) if stamp else None
+        body_before = sha256_text(ledger_body(ledger)) if stamp else None
+        tally = check_ledger(ledger.stem, ledger, extracted_dir, log=transcript,
+                             extract_bytes=snapshot)
         for k, v in tally.items():
             totals[k] += v
-        extract = extracted_dir / f"{ledger.stem}.txt"
-        source = ledger_source_path(ledger, repo_root)
+        bound = read_frontmatter(ledger).get("file", "")
+        if bound and (problem := source_binding_problem(bound, repo_root, extracted_dir)):
+            print(f"  [FAIL]  {ledger.stem}: {problem}")
+            refused += 1
+            continue
+        if not bound and (problem := unbound_source(ledger.parent.parent, ledger.stem)[1]):
+            print(f"  [FAIL]  {ledger.stem}: its source cannot be chosen: {problem}")
+            refused += 1
+            continue
+        if problem := extract_origin_problem(source, extract):
+            print(f"  [FAIL]  {ledger.stem}: {problem}")
+            refused += 1
+            if stamp:
+                continue
         if stamp:
-            if source and source.exists() and extract.exists():
-                kv = stamp_ledger(ledger, extract, source, verdict_for(tally))
+            if source is not None and source_before is not None and snapshot is not None:
+                problem = reextract_problem(source, extract, extract_bytes=snapshot)
+                if problem is None and sha256_file(source) != source_before:
+                    problem = f"{source.name} changed while it was being verified"
+                if problem is None and sha256_file(ledger) != ledger_before:
+                    problem = f"{ledger.name} changed while it was being verified"
+                if problem is None and mode == "required" and (
+                        gaps := identity_problems(read_frontmatter(ledger), ledger.stem)):
+                    problem = "; ".join(gaps) + " (provenance: required)"
+                if problem:
+                    print(f"  [FAIL]  {ledger.stem}: not stamped — {problem}")
+                    refused += 1
+                    continue
+                kv = stamp_ledger(ledger, extract, source, verdict_for(tally),
+                                  reextracted_from=source_before,
+                                  extract_sha256=hashlib.sha256(snapshot).hexdigest(),
+                                  body_sha256=body_before)
                 rec = write_run_record(ledger, kv, transcript, repo_root, command)
                 print(f"  [STAMP] {ledger.stem}: verdict={kv['verified_verdict']} "
                       f"source={kv['source_sha256'][:12]}… "
                       f"extract={kv['extract_sha256'][:12]}…")
                 print(f"  [RUN]   {ledger.stem}: run-record {rec.parent.name}/{rec.name}")
             else:
-                print(f"  [WARNING] {ledger.stem}: cannot stamp — missing source "
+                print(f"  [FAIL]  {ledger.stem}: cannot stamp — missing source "
                       f"({source}) or extract ({extract})")
+                refused += 1
         elif mode != "off":
             # Under provenance: required the source-identity fields are checked
             # too (hashes prove byte-continuity; identity proves it's the paper).
@@ -686,7 +1602,13 @@ def main(ledger_dir: Path = LEDGER_DIR,
           f"{totals['pass_star']} PASS* (letters-only fallback) | "
           f"{totals['pass_tilde']} PASS~ (maths fallback) | "
           f"{totals['fail']} FAIL | {totals['skip']} SKIP (short) | "
-          f"{totals['notes']} editorial notes")
+          f"{totals['notes']} editorial notes | {refused} ledger(s) refused")
+
+    extract_only = extract_only_keys(ledgers, extracted_dir, repo_root)
+    if extract_only:
+        print(f"[NOTE] {len(extract_only)} ledger(s) checked against the extract only — the "
+              "raw source is absent, so its bytes were not re-hashed: "
+              f"{', '.join(extract_only)}")
 
     if binding_problems and not stamp:
         header = ("[ERROR] provenance binding failed (provenance: required) — a "
@@ -697,7 +1619,7 @@ def main(ledger_dir: Path = LEDGER_DIR,
         for problem in binding_problems:
             print(f"  - {problem}", file=sys.stderr)
 
-    fired = bool(totals["fail"]
+    fired = bool(totals["fail"] or refused
                  or (mode == "required" and binding_problems and not stamp))
     return 1 if fired else 0
 

@@ -115,15 +115,8 @@ def parse_register(register_path: Path) -> dict:
 
 def _stamped_ledger_keys(claims_dir: Path) -> set[str]:
     """Keys of ledgers carrying a body_sha256 (the registered-corpus floor)."""
-    if not claims_dir.is_dir():
-        return set()
-    keys = set()
-    for p in claims_dir.glob("*.md"):
-        if p.stem == "TEMPLATE":
-            continue
-        if read_frontmatter(p).get("body_sha256"):
-            keys.add(p.stem.lower())
-    return keys
+    return {p.stem for p in cg.ledger_paths(claims_dir)
+            if read_frontmatter(p).get("body_sha256")}
 
 
 def selection_problems(claims_dir: Path, register_path: Path,

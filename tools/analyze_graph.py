@@ -12,7 +12,7 @@
 # INPUTS : literature/verified_claims/, content/inquiry.md, content/assessments/.
 # OUTPUTS: a report on stdout (or --json); exit 0 always.
 # Run    : python3 tools/analyze_graph.py
-#          python3 tools/analyze_graph.py --target andersen_2020:fcs-natural-process
+#          python3 tools/analyze_graph.py --target okafor_2018:gauge-drift
 from __future__ import annotations
 
 import argparse

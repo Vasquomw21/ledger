@@ -19,8 +19,8 @@
 #          literature/verified_claims/<key>.md for the subject body hash.
 # OUTPUTS: content/assessments/_records/<id>.assess.json; stdout the path.
 # Run    : python3 tools/assess_record.py --write --kind rhetorical --id <id> \
-#            --subject andersen_2020:fcs-not-expected \
-#            --grounding andersen_2020:fcs-not-expected --span "irrefutably show"
+#            --subject okafor_2018:gauge-drift \
+#            --grounding okafor_2018:gauge-drift --span "irrefutably show"
 #          python3 tools/assess_record.py --reseal content/assessments/_records/<id>.assess.json
 from __future__ import annotations
 
@@ -41,7 +41,8 @@ CLAIMS_DIR = REPO_ROOT / "literature" / "verified_claims"
 ASSESS_DIR = REPO_ROOT / "content" / "assessments"
 RECORDS_DIR_NAME = "_records"
 ASSESSOR_TOOL = "assess_record.py"
-ASSESS_VERSION = "1"
+ASSESS_VERSION = "2"   # v2 seals grounding_sha256 (and relation for an edge
+                       # record); an earlier record judged less and must be resealed
 
 # The judgement kinds an attested record may carry. Small + closed on purpose:
 # each maps to one assessment dimension and one in-band marker.
@@ -93,16 +94,43 @@ def subject_body_sha256(subject: str, claims_dir: Path = CLAIMS_DIR) -> str:
     return sha256_text(body) if body is not None else ""
 
 
+def grounding_sha256(subject: str, grounding: list[str],
+                     claims_dir: Path = CLAIMS_DIR) -> list[str]:
+    """sha256 of each grounding claim's current body, in grounding order ("" where it
+    does not resolve). A bare grounding slug lives in the subject's ledger."""
+    key = cg.parse_address(subject).key
+    return [subject_body_sha256(cg.parse_address(g).render(key) if key else g, claims_dir)
+            for g in grounding]
+
+
+def linked_sha256(ids: list[str], assess_dir: Path = ASSESS_DIR) -> dict[str, str]:
+    """{record id: its record_sha256} for each disputed or reviewed record, "" where the
+    record cannot be read, so a link names the exact version it judged."""
+    out: dict[str, str] = {}
+    for rid in ids:
+        path = record_path(str(rid).lower(), assess_dir)
+        try:
+            out[str(rid).lower()] = str(json.loads(path.read_text(encoding="utf-8"))
+                                        .get("record_sha256", ""))
+        except (OSError, ValueError):
+            out[str(rid).lower()] = ""
+    return out
+
+
 def build_record(kind: str, rec_id: str, subject: str, grounding: list[str],
                  span: str, assessed_date: str,
                  claims_dir: Path = CLAIMS_DIR,
                  repo_root: Path = REPO_ROOT,
                  disputes: list[str] | None = None,
-                 reviews: list[str] | None = None) -> dict:
+                 reviews: list[str] | None = None,
+                 relation: str = "",
+                 assess_dir: Path = ASSESS_DIR) -> dict:
     """Assemble + self-seal a judgement record. body_sha256 binds to the subject
     claim's current text; record_sha256 seals everything else (run_record_digest).
     `disputes` names the record id(s) this judgement CONTESTS — competing/reviewer
-    assessments are first-class, explicitly linked, not loose commentary."""
+    assessments are first-class, explicitly linked, not loose commentary.
+    grounding_sha256 binds the grounding claims' text, and `relation` (an edge
+    record's supports|rebuts) the inference judged, so neither can change under it."""
     record = {
         "kind": kind,
         "id": rec_id,
@@ -116,7 +144,13 @@ def build_record(kind: str, rec_id: str, subject: str, grounding: list[str],
         "assessor_tool": ASSESSOR_TOOL,
         "assess_version": ASSESS_VERSION,
         "body_sha256": subject_body_sha256(subject, claims_dir),
+        "grounding_sha256": grounding_sha256(subject, list(grounding), claims_dir),
     }
+    if relation:
+        record["relation"] = relation
+    links = list(disputes or []) + list(reviews or [])
+    if links:
+        record["linked_sha256"] = linked_sha256(links, assess_dir)
     record["record_sha256"] = run_record_digest(record)
     return record
 
@@ -146,6 +180,12 @@ def reseal(path: Path, claims_dir: Path = CLAIMS_DIR,
     (the assess analogue of verify_quotes --stamp). Returns the resealed record."""
     record = json.loads(Path(path).read_text(encoding="utf-8"))
     record["body_sha256"] = subject_body_sha256(record.get("subject", ""), claims_dir)
+    record["grounding_sha256"] = grounding_sha256(record.get("subject", ""),
+                                                  list(record.get("grounding", [])), claims_dir)
+    record["assess_version"] = ASSESS_VERSION
+    links = list(record.get("disputes") or []) + list(record.get("reviews") or [])
+    if links:
+        record["linked_sha256"] = linked_sha256(links, Path(path).parent.parent)
     record["assessor"] = git_committer(repo_root)
     record["record_sha256"] = run_record_digest(record)
     Path(path).write_text(json.dumps(record, indent=2, sort_keys=True,
@@ -164,6 +204,8 @@ def main() -> int:
     ap.add_argument("--subject", help="the assessed claim, as <ledger_key>:<slug>")
     ap.add_argument("--grounding", action="append", default=[],
                     help="a grounding claim address (repeatable)")
+    ap.add_argument("--relation", choices=("supports", "rebuts"), default="",
+                    help="the inference an edge record judges (required for kind=edge)")
     ap.add_argument("--span", default="",
                     help="the quote-pinned span (kind=rhetorical or faithfulness)")
     ap.add_argument("--disputes", action="append", default=[],
@@ -186,9 +228,13 @@ def main() -> int:
         if not getattr(args, req):
             log_error(f"--{req} is required with --write")
             return 2
+    if args.kind == "edge" and not args.relation:
+        log_error("--relation supports|rebuts is required with --kind edge")
+        return 2
     record = build_record(args.kind, args.id, args.subject, args.grounding,
                           args.span, args.date, Path(args.claims_dir),
-                          disputes=args.disputes, reviews=args.reviews)
+                          disputes=args.disputes, reviews=args.reviews,
+                          relation=args.relation, assess_dir=Path(args.assess_dir))
     path = write_record(record, Path(args.assess_dir))
     log_info(f"wrote {path}")
     return 0

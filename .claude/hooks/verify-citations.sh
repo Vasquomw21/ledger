@@ -89,8 +89,14 @@ esac
 # ---- Layers 1/2: delegate to the shared checker (path gating lives there) ----
 # The content is not on disk yet at PreToolUse time, so it goes in via stdin;
 # any non-zero from the checker blocks (fail-closed). printf, not echo, so the
-# content arrives unmangled.
-CONTENT=$(echo "$INPUT" | jq -r '.tool_input.content // .tool_input.new_string // empty')
-[ -z "$CONTENT" ] && exit 0
-printf '%s' "$CONTENT" | python3 "$REPO_ROOT/tools/check_citations.py" --stdin --path "$FILE_PATH" || exit 2
+# content arrives unmangled. A Write carries the whole file; an Edit carries a
+# fragment, so the checker splices it into the file on disk (--edit) and checks
+# what the edit leaves: an empty or token-free fragment can still create a token.
+if echo "$INPUT" | jq -e '.tool_input | has("content")' >/dev/null; then
+  CONTENT=$(echo "$INPUT" | jq -r '.tool_input.content')
+  printf '%s' "$CONTENT" | python3 "$REPO_ROOT/tools/check_citations.py" --stdin --path "$FILE_PATH" || exit 2
+elif echo "$INPUT" | jq -e '.tool_input | has("new_string") or has("edits")' >/dev/null; then
+  echo "$INPUT" | jq -c '.tool_input' \
+    | python3 "$REPO_ROOT/tools/check_citations.py" --stdin --edit --path "$FILE_PATH" || exit 2
+fi
 exit 0

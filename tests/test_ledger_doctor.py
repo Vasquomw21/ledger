@@ -2,6 +2,8 @@
 # fixture touches the git-ignored corpus, so the suite runs in CI.
 import datetime as dt
 
+import pytest
+
 import ledger_doctor as ld
 
 PRISTINE_CONFIG = """\
@@ -25,17 +27,16 @@ skin_rules_file:     content/_ledger/skin_rules.md
 """
 
 # A fully-configured project that also adopted the strict postures a bootstrapped
-# subject must take (claim refs required, numeric markers blocked, provenance
-# required, structure + assessment layers required) — what --require-configured asserts.
-STRICT_POSTURES = ("claim_ids:           required\n"
-                   "numeric_citations:   block\n"
+# subject must take (numeric markers blocked, provenance required, structure +
+# assessment layers required) — what --require-configured asserts.
+STRICT_POSTURES = ("numeric_citations:   block\n"
                    "provenance:          required\n"
                    "structure_layer:     required\n"
                    "assessment_layer:    required\n")
 CONFIGURED_REQUIRED = CONFIGURED_CONFIG + STRICT_POSTURES
 
 SKIN_EMPTY = "# skin\n\n_(empty — the bootstrap helper drafts this subject's rules here)_\n"
-SKIN_WRITTEN = "# skin\n\n- **W1** dual-audience register\n- **W2** no-hype ladder\n"
+SKIN_WRITTEN = "# skin\n\n- **W1** tide before trend\n- **W2** gauge provenance\n"
 
 
 def _project(tmp_path, config_text, skin_text, make_gated=True):
@@ -111,7 +112,28 @@ def test_broken_missing_gated_dir(tmp_path):
     proj = _project(tmp_path, CONFIGURED_CONFIG, SKIN_WRITTEN, make_gated=False)
     state, problems = _diagnose(proj)
     assert state == "broken"
-    assert any("gated_paths entry does not exist" in p for p in problems)
+    assert any(p.startswith("gated_paths entry ") and "does not exist" in p
+               for p in problems)
+
+
+def test_the_doctor_reads_an_entry_as_the_gate_does(tmp_path):
+    from check_citations import is_gated
+    (tmp_path / "Drafts").mkdir()
+    (tmp_path / "Drafts" / "x.md").write_text("x\n", encoding="utf-8")
+    config = {"gated_paths": "./drafts/"}
+    assert ld.gated_paths_missing(config, tmp_path) == []
+    assert is_gated(str(tmp_path / "Drafts" / "x.md"), ["./drafts/"], tmp_path.resolve())
+
+
+def test_an_unwritten_finding_or_assessment_prose_is_not_a_missing_path(tmp_path):
+    config = CONFIGURED_CONFIG.replace(
+        "content/literature_reviews/",
+        "content/literature_reviews/, content/finding.md, content/assessments/")
+    proj = _project(tmp_path, config, SKIN_WRITTEN)
+    assert _diagnose(proj)[0] == "configured"
+    broken = _project(tmp_path / "typo", config.replace("finding.md", "fnding.md"),
+                      SKIN_WRITTEN)
+    assert any("fnding.md" in p for p in _diagnose(broken)[1])
 
 
 def test_gated_paths_may_name_a_single_file(tmp_path):
@@ -171,7 +193,7 @@ def test_main_broken_exit_1(tmp_path):
         sys.argv = argv
 
 
-# --- claim_ids: required default for bootstrapped projects (the teeth) ---
+# --- strict postures for bootstrapped projects (the teeth) ---
 
 def _run_main(proj, *flags):
     """Run ledger_doctor.main() on a tmp project; return its exit code."""
@@ -186,7 +208,7 @@ def _run_main(proj, *flags):
         sys.argv = argv
 
 
-def test_require_configured_passes_when_claim_ids_required(tmp_path):
+def test_require_configured_passes_when_strict_postures_set(tmp_path):
     # A configured project that adopted ALL strict postures passes both the
     # bootstrap completion assertion AND the plain run (configured ⟹ strict).
     proj = _project(tmp_path, CONFIGURED_REQUIRED, SKIN_WRITTEN)
@@ -195,20 +217,29 @@ def test_require_configured_passes_when_claim_ids_required(tmp_path):
 
 
 def test_configured_soft_posture_fails_even_plain(tmp_path, capsys):
-    # Configured but claim_ids absent (→ optional): configured is strict BY
+    # Configured but numeric_citations absent (→ warn): configured is strict BY
     # DEFINITION, so a soft posture is a hard failure on the PLAIN run
     # too — not a nudge — and equally under --require-configured.
     proj = _project(tmp_path, CONFIGURED_CONFIG, SKIN_WRITTEN)
     assert _run_main(proj, "--require-configured") == 1
-    assert "claim_ids" in capsys.readouterr().err
+    assert "numeric_citations" in capsys.readouterr().err
     assert _run_main(proj) == 1
 
 
 def test_configured_explicit_optional_fails_even_plain(tmp_path):
-    cfg = CONFIGURED_CONFIG + "claim_ids:           optional\n"
+    cfg = CONFIGURED_REQUIRED.replace("structure_layer:     required",
+                                      "structure_layer:     optional")
     proj = _project(tmp_path, cfg, SKIN_WRITTEN)
     assert _run_main(proj, "--require-configured") == 1
     assert _run_main(proj) == 1
+
+
+@pytest.mark.parametrize("value", ["off", "required"])
+def test_a_retired_claim_ids_line_is_reported_and_does_not_block(tmp_path, capsys, value):
+    proj = _project(tmp_path, CONFIGURED_REQUIRED + f"claim_ids: {value}\n", SKIN_WRITTEN)
+    assert _run_main(proj) == 0
+    err = capsys.readouterr().err
+    assert "[WARNING] claim_ids: is retired" in err
 
 
 # --- claim-numbering nudge (non-fatal) ---
@@ -226,10 +257,10 @@ def test_claim_numbering_warning_on_configured(tmp_path, capsys):
 
 
 def test_require_configured_needs_all_strict_postures(tmp_path):
-    # claim_ids: required alone is no longer enough — numeric_citations: block,
-    # provenance: required, AND structure_layer: required must also be set.
-    only_claims = CONFIGURED_CONFIG + "claim_ids:           required\n"
-    proj = _project(tmp_path, only_claims, SKIN_WRITTEN)
+    # numeric_citations: block alone is not enough — provenance, structure_layer and
+    # assessment_layer must be required too.
+    only_numeric = CONFIGURED_CONFIG + "numeric_citations:   block\n"
+    proj = _project(tmp_path, only_numeric, SKIN_WRITTEN)
     assert _run_main(proj, "--require-configured") == 1   # numeric/provenance/structure lax
     full = _project(tmp_path / "full", CONFIGURED_REQUIRED, SKIN_WRITTEN)
     assert _run_main(full, "--require-configured") == 0
@@ -330,7 +361,7 @@ def test_print_strict_flag(tmp_path, capsys):
 
 
 # --- skin_state: is the skin rules the author stands behind? --------------------
-# The kit ships a worked example from another project, so "the file contains bold
+# A skin copied from an earlier kit carries a worked example from another project, so "the file contains bold
 # text" cannot establish that a skin is THIS subject's. skin_state is the author
 # saying so; absent, the old shape-guess still applies.
 
@@ -411,3 +442,157 @@ def test_a_drafted_project_prints_lenient(tmp_path, capsys):
     project = _project(tmp_path, CONFIGURED_REQUIRED + DRAFT, SKIN_WRITTEN)
     assert _run_main(project, "--print-strict") == 0
     assert capsys.readouterr().out.strip() == "lenient"
+
+
+def test_a_misnamed_ledger_is_named_but_does_not_block(tmp_path):
+    proj = _project(tmp_path, PRISTINE_CONFIG, SKIN_EMPTY)
+    claims = proj / "literature" / "verified_claims"
+    claims.mkdir(parents=True)
+    (claims / "TEMPLATE.md").write_text("---\n---\n", encoding="utf-8")
+    (claims / "A.md").write_text("---\n---\n", encoding="utf-8")
+    config = ld.parse_config(proj / "ledger.config.md")
+    assert ld.blocking_problems(config, proj) == []
+    assert "rename it a.md" in ld.misnamed_ledger_problems(proj)[0]
+    assert _run_main(proj) == 0
+
+
+def test_one_document_ledgered_twice_blocks_even_a_pristine_project(tmp_path):
+    proj = _project(tmp_path, PRISTINE_CONFIG, SKIN_EMPTY)
+    claims = proj / "literature" / "verified_claims"
+    claims.mkdir(parents=True)
+    (claims / "smith_2020.md").write_text('---\ndoi: "10.1/ABC"\n---\n', encoding="utf-8")
+    (claims / "smyth_2020.md").write_text(
+        '---\ndoi: "https://doi.org/10.1/abc"\n---\n', encoding="utf-8")
+    config = ld.parse_config(proj / "ledger.config.md")
+    problems = ld.blocking_problems(config, proj)
+    assert len(problems) == 1
+    assert "smith_2020.md and smyth_2020.md describe the same document" in problems[0]
+    assert _run_main(proj) == 1
+
+
+def _duplicates(tmp_path, fronts: dict[str, str], sources=(), register: str = ""):
+    from verify_quotes import duplicate_document_problems
+    lit = tmp_path / "literature"
+    claims = lit / "verified_claims"
+    claims.mkdir(parents=True)
+    for key, front in fronts.items():
+        (claims / f"{key}.md").write_text(f"---\n{front}---\n", encoding="utf-8")
+    for name in sources:
+        (lit / name).write_text("<p>x</p>", encoding="utf-8")
+    if register:
+        (lit / "REGISTER.tsv").write_text(
+            "key\tfile\t2\t3\t4\t5\t6\t7\tstatus\n" + register, encoding="utf-8")
+    return duplicate_document_problems(claims)
+
+
+def test_paths_and_url_paths_that_differ_in_case_are_different_documents(tmp_path):
+    assert _duplicates(tmp_path, {
+        "a": 'file: "literature/A.html"\nurl: "https://archive.example/ABC"\n',
+        "b": 'file: "literature/a.html"\nurl: "https://ARCHIVE.example/abc"\n'}) == []
+
+
+def test_two_unfilled_template_copies_are_not_one_document(tmp_path):
+    from pathlib import Path
+    template = (Path(__file__).resolve().parents[1] / "literature" / "verified_claims"
+                / "TEMPLATE.md").read_text(encoding="utf-8")
+    front = template.split("---\n")[1]
+    assert _duplicates(tmp_path, {"a": front, "b": front}) == []
+
+
+def test_a_doi_given_as_a_doi_url_matches_the_doi(tmp_path):
+    problems = _duplicates(tmp_path, {
+        "a": 'doi: "10.1234/Article"\n',
+        "b": 'url: "https://doi.org/10.1234/article"\n',
+        "c": 'url: "https://journal.example/paper"\n',
+        "d": 'url: "https://www.journal.example/paper/#methods"\n'})
+    assert len(problems) == 2
+    assert "a.md and b.md" in problems[0] and "c.md and d.md" in problems[1]
+
+
+def test_chapters_at_one_url_with_their_own_dois_are_different_documents(tmp_path):
+    assert _duplicates(tmp_path, {
+        "a": 'doi: "10.1/ch1"\nurl: "https://archive.example/book#chapter-1"\n',
+        "b": 'doi: "10.1/ch2"\nurl: "https://archive.example/book#chapter-2"\n',
+        "c": 'url: "https://repo.example:8443/item/42"\n',
+        "d": 'url: "https://repo.example:9443/item/42"\n',
+        "e": 'url: "https://[2001:db8::1/article"\n'}) == []
+
+
+def test_a_shared_url_matches_unless_the_dois_differ(tmp_path):
+    assert _duplicates(tmp_path, {
+        "a": 'doi: "10.1/x"\nurl: "https://journal.example/paper"\n',
+        "b": 'url: "https://journal.example/paper"\n'}) == [
+        "a.md and b.md describe the same document (url journal.example/paper); keep one "
+        "ledger for it"]
+
+
+def test_a_file_beneath_a_pmc_article_is_not_the_article(tmp_path):
+    assert _duplicates(tmp_path, {
+        "a": 'pmcid: "PMC3812051"\n',
+        "b": 'url: "https://pmc.ncbi.nlm.nih.gov/articles/PMC3812051/bin/s1.pdf"\n'}) == []
+
+
+def test_a_default_port_and_a_resolver_link_in_doi_are_spellings(tmp_path):
+    problems = _duplicates(tmp_path, {
+        "a": 'url: "https://repo.example:443/item/42"\n',
+        "b": 'url: "https://repo.example/item/42"\n',
+        "c": 'doi: "https://doi.org/10.1234/%61rticle"\n',
+        "d": 'url: "https://doi.org/10.1234/article"\n'})
+    assert len(problems) == 2
+    assert "a.md and b.md" in problems[0] and "c.md and d.md" in problems[1]
+
+
+def test_arxiv_abstract_pdf_and_doi_name_one_preprint(tmp_path):
+    problems = _duplicates(tmp_path, {
+        "a": 'url: "https://arxiv.org/abs/1706.03762"\n',
+        "b": 'url: "https://arxiv.org/pdf/1706.03762.pdf"\n',
+        "c": 'doi: "10.48550/arXiv.1706.03762"\n',
+        "d": 'url: "https://arxiv.org/abs/1706.03762v2"\n'})
+    assert problems == ["a.md and b.md and c.md and d.md describe the same document "
+                        "(arXiv 1706.03762); keep one ledger for it"]
+
+
+def test_an_arxiv_resolver_link_in_doi_matches_the_pdf(tmp_path):
+    assert _duplicates(tmp_path, {
+        "a": 'doi: "https://doi.org/10.48550/arXiv.1706.03762"\n',
+        "b": 'url: "https://arxiv.org/pdf/1706.03762"\n'}) == [
+        "a.md and b.md describe the same document (arXiv 1706.03762); keep one ledger "
+        "for it"]
+
+
+def test_a_pmc_article_url_matches_its_pmcid(tmp_path):
+    assert _duplicates(tmp_path, {
+        "a": 'pmcid: "PMC3812051"\n',
+        "b": 'url: "https://pmc.ncbi.nlm.nih.gov/articles/PMC3812051/"\n'}) == [
+        "a.md and b.md describe the same document (pmcid PMC3812051); keep one "
+        "ledger for it"]
+
+
+def test_two_spellings_of_one_file_on_disk_are_one_document(tmp_path):
+    (tmp_path / "probe").write_text("x", encoding="utf-8")
+    if not (tmp_path / "PROBE").exists():
+        pytest.skip("needs a case-insensitive file system")
+    problems = _duplicates(tmp_path, {"a": 'file: "literature/a.html"\n',
+                                      "b": 'file: "literature/A.html"\n'},
+                           sources=("a.html",))
+    assert problems == ["a.md and b.md describe the same document "
+                        "(file literature/a.html); keep one ledger for it"]
+
+
+def test_unbound_ledgers_choosing_one_source_are_one_document(tmp_path):
+    problems = _duplicates(tmp_path, {"a": "", "b": ""}, sources=("shared.html",),
+                           register="a\tshared.html\t\t\t\t\t\t\tdownloaded\n"
+                                    "b\tshared.html\t\t\t\t\t\t\tdownloaded\n")
+    assert problems == ["a.md and b.md describe the same document "
+                        "(file literature/shared.html); keep one ledger for it"]
+
+
+def test_ledgers_of_different_documents_are_not_duplicates(tmp_path):
+    claims = tmp_path / "verified_claims"
+    claims.mkdir()
+    (claims / "a.md").write_text('---\ndoi: "10.1/a"\nfile: "literature/a.pdf"\n---\n',
+                                 encoding="utf-8")
+    (claims / "b.md").write_text('---\ndoi: "10.1/b"\nfile: "literature/b.pdf"\n---\n',
+                                 encoding="utf-8")
+    from verify_quotes import duplicate_document_problems
+    assert duplicate_document_problems(claims) == []

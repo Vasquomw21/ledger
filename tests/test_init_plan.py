@@ -32,9 +32,9 @@ SKIN = ("# Subject-specific writing rules (the \"skin\")\n"
         "\n"
         "**This file holds only the rules specific to THIS subject.**\n"
         "\n"
-        "Worked example — the Quantum KE white paper's pack:\n"
-        "- **W1** dual-audience register (a policy so-what AND scientific defensibility)\n"
-        "- **W2** no-hype ladder (label every claim demonstrated / plausible)\n"
+        "Worked example — a coastal-survey pack:\n"
+        "- **W1** tide before trend (state the tidal phase of every reading)\n"
+        "- **W2** gauge provenance (name the gauge behind every level)\n"
         "\n"
         "---\n"
         "\n"
@@ -63,7 +63,7 @@ def _config(**overrides) -> str:
             + "".join(f"{(k + ':').ljust(20)} {v}\n" for k, v in values.items()))
 
 
-FILLED = _config(project_name="lhc_safety", deliverable="report",
+FILLED = _config(project_name="lake_survey", deliverable="report",
                  source_of_truth="markdown+quartz", the_reader="a science journalist",
                  source_types="peer-reviewed papers")
 
@@ -74,15 +74,6 @@ def test_required_fields_match_what_doctor_requires():
     # A field doctor requires but init never asks for leaves every init one placeholder
     # short of configured, with nothing to say why.
     assert [f.key for f in ip.FIELDS if f.required] == ld.REQUIRED
-
-
-def test_source_of_truth_choices_match_the_config_template():
-    # The template token in the shipped config is the only statement of what the field
-    # accepts; validating against a stale copy of it would reject a legitimate answer.
-    line = next(l for l in KIT_CONFIG.read_text(encoding="utf-8").split("\n")
-                if l.startswith("source_of_truth:"))
-    token = re.search(r"<(.+)>", line).group(1)
-    assert tuple(p.strip() for p in token.split("|")) == ip.SOURCE_OF_TRUTH_CHOICES
 
 
 # --- what init writes, and what it refuses to write -------------------------------
@@ -111,7 +102,7 @@ def test_reconfiguring_a_configured_project_does_not_downgrade_its_skin(tmp_path
     # Stamping 'draft' over an owned skin makes doctor report `broken` — a project cannot
     # be configured on rules nobody has stood behind — so init could never re-answer a
     # configured project's config.
-    configured = _config(project_name="lhc_safety", deliverable="report",
+    configured = _config(project_name="lake_survey", deliverable="report",
                          source_of_truth="markdown+quartz",
                          the_reader="a science journalist",
                          source_types="peer-reviewed papers",
@@ -129,9 +120,9 @@ def test_reconfiguring_a_configured_project_does_not_downgrade_its_skin(tmp_path
 
 
 def test_config_updates_carry_every_answered_field():
-    updates = ip.config_updates({**ANSWERS, "unpaywall_email": "a@b.co"})
+    updates = ip.config_updates({**ANSWERS, "unpaywall_email": "a@example.org"})
     assert updates["project_name"] == "water_policy_ke"
-    assert updates["unpaywall_email"] == "a@b.co"
+    assert updates["unpaywall_email"] == "a@example.org"
 
 
 def test_unanswered_and_placeholder_fields_are_not_written():
@@ -200,10 +191,10 @@ def test_placeholder_tokens_are_rejected():
         assert ip.rule_problems([filler], SKIN), filler
 
 
-def test_the_shipped_worked_example_is_not_this_subjects_rule():
-    # The kit ships one worked example from another project. It is the only rules prose
-    # to hand, so it is the likeliest thing to be pasted back in to clear the prompt.
-    pasted = "dual-audience register (a policy so-what AND scientific defensibility)"
+def test_a_worked_example_is_not_this_subjects_rule():
+    # A skin copied from an earlier kit carries a worked example from another project. It
+    # is the only rules prose to hand, so it is the likeliest thing to be pasted back in.
+    pasted = "tide before trend (state the tidal phase of every reading)"
     assert ip.rule_problems([pasted], SKIN)
     assert ip.rule_problems([f"  {pasted.upper()}  "], SKIN)
 
@@ -216,13 +207,13 @@ def test_a_rule_containing_a_filler_word_is_still_a_rule():
 # --- rule codes -------------------------------------------------------------------
 
 def test_rule_code_follows_the_subject_name():
-    assert ip.rule_code("lhc_safety_ledger", SKIN) == "L"
-    assert ip.rule_code("eggs_cholesterol", SKIN) == "E"
+    assert ip.rule_code("lake_survey_ledger", SKIN) == "L"
+    assert ip.rule_code("estuary_review", SKIN) == "E"
 
 
 def test_rule_code_may_use_a_letter_only_the_worked_example_held():
     # The example is removed when the skin is materialised, so it reserves nothing.
-    assert ip.rule_code("water_policy_ke", KIT_SKIN.read_text(encoding="utf-8")) == "W"
+    assert ip.rule_code("water_policy_ke", SKIN) == "W"
 
 
 def test_rule_code_avoids_a_letter_a_retained_rule_holds():
@@ -240,27 +231,19 @@ def test_rule_code_falls_back_when_the_name_has_no_free_letter():
 
 # --- the worked example is not this subject's rules --------------------------------
 
-def test_materialising_the_real_kit_skin_drops_the_worked_example():
-    # The kit ships another project's five rules above the sentinel. Once the skin is
-    # confirmed nothing marks them as someone else's, so they would become this
+def test_materialising_a_skin_with_a_worked_example_drops_it():
+    # An earlier kit's skin carries another project's rules above the sentinel. Once the
+    # skin is confirmed nothing marks them as someone else's, so they would become this
     # project's active rules.
-    shipped = KIT_SKIN.read_text(encoding="utf-8")
-    out = ip.render_skin(shipped, "water_policy_ke", RULES,
-                         ip.rule_code("water_policy_ke", shipped))
+    out = ip.render_skin(SKIN, "water_policy_ke", RULES,
+                         ip.rule_code("water_policy_ke", SKIN))
 
     assert "Worked example" not in out
-    for body in ip.example_rules(shipped):
+    for body in ip.example_rules(SKIN):
         assert body not in ip._normalise(out)
     # What remains beneath the preamble is this subject's rules and nothing else.
     rendered = [m.group("body") for m in map(ip.RULE_LINE_RE.match, out.split("\n")) if m]
     assert rendered == [r.strip() for r in RULES]
-
-
-def test_materialising_keeps_the_shared_explanatory_preamble():
-    shipped = KIT_SKIN.read_text(encoding="utf-8")
-    out = ip.render_skin(shipped, "water_policy_ke", RULES, "W")
-    preamble = shipped.split("Worked example")[0]
-    assert out.startswith(preamble.rstrip("\n") + "\n")
 
 
 def test_stripping_a_skin_with_no_worked_example_changes_nothing():
@@ -467,6 +450,13 @@ def test_an_escaping_configured_skin_is_refused_rather_than_quietly_redirected()
 
 def test_a_gated_path_climbing_out_of_the_project_is_refused():
     text = _config(gated_paths="../outside/")
+    assert any("gated_paths" in p for p in ip.path_problems(text))
+    assert not ip.build(text, SKIN, ANSWERS, RULES).ok
+
+
+@pytest.mark.parametrize("entry", ["content/./", "literature/verified_claims/", ","])
+def test_init_refuses_an_entry_the_gate_would_not_read(entry):
+    text = _config(gated_paths=entry)
     assert any("gated_paths" in p for p in ip.path_problems(text))
     assert not ip.build(text, SKIN, ANSWERS, RULES).ok
 

@@ -99,7 +99,7 @@ Editing the kit's own tools rather than its prose? The same economy applies:
 Keep: why a foreign kernel must not be imported; why regex ordering prevents an author-list tail
 match; why `os.replace` needs its temp file on the same filesystem; why a write is bound to a
 digest. Cut: milestone labels (`# --- C1: ... ---`), phase markers, "the point of C2…", "mutation
-arrives in C5…", **any reference to a plan item by name** ("M5.3 de-vendors four cases", "C6b builds
+arrives in C5…", **any reference to a plan item by name** ("M5.3 retires the old parser", "C6b builds
 the plan", "the roadmap defers this", "deferred to the next milestone"), the retelling of a bug a
 test was written after, and any comment restating the function or test name below it. Docstrings obey
 the rule too — a long one arguing a decision to a reviewer is the same defect in a different shape.
@@ -108,7 +108,7 @@ the history already lives.
 
 The test: a comment stating a *plan* is telling the reader something that will be false soon and is
 not theirs to act on; a comment stating a *constraint* stays true and changes what they do. "M5.3
-de-vendors four cases" is the first. "Byte parity holds only while every case vendors a full kernel"
+retires the old parser" is the first. "Ledgers written in the old grammar still need the old parser"
 is the second, and it is the same fact with the sequencing removed — which is usually the repair,
 rather than deleting the comment.
 
@@ -182,7 +182,7 @@ same bar as authored prose. Nothing compounds that has not been verified.
 | **G0** | The bored reader test — highest priority. No apply with an unresolved R1–R5 flag. Supersedes all else on conflict. |
 | **G1** | No proposal without a complete claim ledger (step 3). |
 | **G2** | No edit without explicit approval of the diff. |
-| **G3** | Two-part citation check: (1) a `verified_claims/<author>_<year>.md` exists; (2) each citation in the proposed prose has a verbatim CONFIRMED quote matching that specific claim. Part (2) is mechanically checkable: write the cite as `(Author YEAR #c1)` — `#c1` is the claim's ordinal in the ledger (or an explicit `**ID:**` alias) — and `check_citations.py` resolves it (Layer 2b). Posture is set by `claim_ids:` in `ledger.config.md` (off / optional / required). |
+| **G3** | Cite every claim as a token `[@key:slug]`: `key` is the ledger's exact filename stem in `literature/verified_claims/`, and `slug` is the `**ID:**` the claim declares. `check_citations.py` fails a token whose ledger is missing, whose claim is not declared or carries no quotation the quote check can assert, or whose source is not on disk (unless `--no-corpus`). Every token in the file is checked, in code and comments too; write `\[@key:slug]` to show one without citing it. An author–year citation is not checked; never write one in gated prose. Whether the quotation supports the sentence is still yours to judge. |
 | **G4** | No claim without a source. Outline / aspiration is not data. |
 | **GS** | Skin gates — no apply if a gate-tagged rule in the loaded skin is violated. |
 

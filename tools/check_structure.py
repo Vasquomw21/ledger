@@ -89,11 +89,7 @@ def parse_inquiry_qids(inquiry_path: Path) -> set[str]:
 def parse_qid_refs(claims_dir: Path) -> list[QidRef]:
     """Every `**Addresses:**` / `**Crux-of:**` qid reference across the corpus."""
     refs: list[QidRef] = []
-    if not claims_dir.is_dir():
-        return refs
-    for ledger in sorted(claims_dir.glob("*.md")):
-        if ledger.stem == "TEMPLATE":
-            continue
+    for ledger in cg.ledger_paths(claims_dir):
         lines = ledger.read_text(encoding="utf-8", errors="ignore").splitlines()
         for block in claim_blocks(ledger):
             for m in block.fields(QID_FIELD_RE):
@@ -127,12 +123,16 @@ def structure_problems(claims_dir: Path, inquiry_path: Path) -> list[str]:
                             "— an edge must name the claim asserting the relationship")
         elif grounding is not None and not grounding.exists:
             problems.append(f"{label}: grounding unresolved — {grounding.reason}")
-        # Contradiction is keyed on the precise (source claim, target) pair: the
-        # same grounded claim cannot both support and rebut the same target.
-        src = f"{edge.originating_key}:{edge.grounding}" if edge.grounding \
-            else edge.originating_key
-        pair_types.setdefault((src, edge.target.render(edge.originating_key)),
-                              set()).add(edge.edge_type)
+        elif grounding is not None and not grounding.quoted:
+            problems.append(f"{label}: grounding claim carries no quotation the quote "
+                            "check can assert, so the edge rests on nothing checked")
+        # Contradiction is keyed on the (source claim, target) pair as resolved, so
+        # two spellings of one claim (`a`, `c1`) cannot hide a contradiction.
+        src = (grounding.canonical if grounding is not None and grounding.exists
+               else f"{edge.originating_key}:{edge.grounding}" if edge.grounding
+               else edge.originating_key)
+        tgt = target.canonical if target.exists else edge.target.render(edge.originating_key)
+        pair_types.setdefault((src, tgt), set()).add(edge.edge_type)
 
     for (src, tgt), types in sorted(pair_types.items()):
         if "supports" in types and "rebuts" in types:

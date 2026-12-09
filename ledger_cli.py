@@ -1,4 +1,4 @@
-# === SCRIPT: ledger — one CLI namespace over the kit's gates + a judge demo ===
+# === SCRIPT: ledger — one CLI namespace over the kit's gates + a read-only tour ===
 # A THIN dispatcher: each subcommand shells to the existing tool in the CURRENT project,
 # so every tool resolves its own REPO_ROOT and the kit's behaviour is unchanged. It adds
 # no gate. Legacy verbs stay routable as silent aliases in DISPATCH.
@@ -17,9 +17,9 @@ from pathlib import Path
 # subcommand -> the tool file (relative to the project root) it dispatches to.
 DISPATCH = {
     "status": "tools/ledger_status.py",
-    "dashboard": "tools/judge_dashboard.py",
-    "pack": "tools/build_judge_pack.py",
-    "audit-pack": "tools/build_judge_pack.py",
+    "dashboard": "tools/dashboard.py",
+    "pack": "tools/build_audit_pack.py",
+    "audit-pack": "tools/build_audit_pack.py",
     "doctor": "tools/ledger_doctor.py",
     "verify": "literature/verify_quotes.py",
     "citations": "tools/check_citations.py",
@@ -88,23 +88,23 @@ INSPECT_BLURB = {
 # `config set profile` writes the postures only, never project_state.
 PROFILES = {
     "pristine": {  # the untouched starter kit — lax by design, nothing to prove yet
-        "project_state": "pristine", "claim_ids": "optional",
+        "project_state": "pristine",
         "numeric_citations": "warn", "provenance": "warn",
         "structure_layer": "optional", "assessment_layer": "optional",
         "graph_coverage": "off", "edge_assessments": "off",
         "selection_audit": "off", "source_flow": "off",
         "units_layer": "off", "synthesis_claims": "off",
         "attestation": "off", "semantic_health": "warn"},
-    "strict-local": {  # configured ⟹ strict: all five strict postures bite locally
-        "project_state": "configured", "claim_ids": "required",
+    "strict-local": {  # configured ⟹ strict: all four strict postures bite locally
+        "project_state": "configured",
         "numeric_citations": "block", "provenance": "required",
         "structure_layer": "required", "assessment_layer": "required",
         "graph_coverage": "off", "edge_assessments": "warn",
         "selection_audit": "warn", "source_flow": "warn",
         "units_layer": "warn", "synthesis_claims": "warn",
         "attestation": "off", "semantic_health": "warn"},
-    "submission": {  # everything on — the posture for a reviewed, shareable artefact
-        "project_state": "configured", "claim_ids": "required",
+    "release": {  # everything on, attestation advisory — a project shared with others
+        "project_state": "configured",
         "numeric_citations": "block", "provenance": "required",
         "structure_layer": "required", "assessment_layer": "required",
         "graph_coverage": "required", "edge_assessments": "required",
@@ -117,14 +117,18 @@ PROFILES = {
 # a project's strictness reads as one named mode, not a wall of individual flags.
 PROFILE_BLURB = {
     "pristine": "the untouched starter kit — lax by design, nothing to prove yet",
-    "strict-local": "configured ⟹ strict: all five strict postures bite locally",
-    "submission": "everything on — the posture for a reviewed, shareable artefact",
+    "strict-local": "configured ⟹ strict: all four strict postures bite locally",
+    "release": "every gate required, attestation advisory — a project shared with others",
 }
+
+def canonical_profile(name: str) -> str | None:
+    """The profile `name` refers to, or None if it names no profile."""
+    return name if name in PROFILES else None
 
 # Served from the kit's own copy against any target; every other command runs the
 # target's copy and is skipped if its (older) kernel lacks it. lint is here so the tour
-# reflects CURRENT wiki-health policy — a vendored case's stricter copy would fail a
-# healthy case over an orphan note.
+# reflects CURRENT wiki-health policy — a project's older, stricter copy would fail a
+# healthy project over an orphan note.
 _DEMO_KIT_SERVED = {"status", "dashboard", "analyze", "faithfulness", "assessment",
                     "source-flow", "lint"}
 
@@ -138,7 +142,7 @@ class CorpusPolicy(Enum):
 @dataclass(frozen=True)
 class Step:
     """One tool invocation, described once. `gate` marks the commit-time enforcement
-    set; `demo` marks the read-only evaluator tour; the two overlap but differ (the
+    set; `demo` marks the read-only tour; the two overlap but differ (the
     tour also shows non-gate views, e.g. the graph). `posture` is the ledger.config.md
     key that can switch this gate off (None = always active). Parallel command lists
     drifted historically — this registry is the one source both views derive from."""
@@ -192,7 +196,7 @@ GATE_STEPS = tuple(step for step in STEPS if step.gate)
 # rather than keeping a second table of that.
 STEP_BY_COMMAND = {step.command: step for step in STEPS}
 
-# The evaluator tour, in the legacy (label, cmd, extra-args) shape its callers consume.
+# The read-only tour, in the legacy (label, cmd, extra-args) shape its callers consume.
 # Derived from STEPS, so a step cannot appear in one view and vanish from the other.
 DEMO_STEPS = [
     (step.label, step.command, list(step.extra_args))
@@ -204,7 +208,6 @@ DEMO_STEPS = [
 # default to optional/warn, so treating an absent posture as off under-reports. Pinned to
 # the real gate readers by a drift test.
 POSTURE_DEFAULTS = {
-    "claim_ids": "optional",
     "numeric_citations": "warn",
     "provenance": "warn",
     "structure_layer": "optional",
@@ -222,7 +225,6 @@ POSTURE_DEFAULTS = {
 # The values each reader accepts; anything else (an unfilled <placeholder> included)
 # falls back to the default above. numeric_citations' off-equivalent is `ignore`.
 POSTURE_CHOICES = {
-    "claim_ids": ("off", "optional", "required"),
     "numeric_citations": ("ignore", "warn", "block"),
     "provenance": ("off", "warn", "required"),
     "structure_layer": ("off", "optional", "required"),
@@ -311,8 +313,8 @@ def _project_root() -> Path:
 def _command(root: Path, rel: str, args: list[str]) -> list[str] | None:
     """The argv for one tool invocation against `root`, or None if this project's kernel
     has no such tool (and the kit cannot serve it). Kit-served tools run the LOCAL copy
-    pointed at the target via explicit path flags, so a vendored case with an older
-    kernel still gets the current policy. Split out of _run so `ledger check` can capture
+    pointed at the target via explicit path flags, so a project with an older kernel
+    still gets the current policy. Split out of _run so `ledger check` can capture
     the same invocation _run streams — one definition, two presentations."""
     target = root / rel
     local_root = Path(__file__).resolve().parent
@@ -320,7 +322,7 @@ def _command(root: Path, rel: str, args: list[str]) -> list[str] | None:
     foreign = root != local_root
 
     if foreign and local_tool.is_file():
-        if rel in ("tools/ledger_status.py", "tools/judge_dashboard.py"):
+        if rel in ("tools/ledger_status.py", "tools/dashboard.py"):
             return [sys.executable, str(local_tool), "--repo-root", str(root), *args]
         if rel == "tools/analyze_graph.py":
             return [
@@ -367,6 +369,66 @@ def _run(root: Path, rel: str, args: list[str]) -> int:
         print(f"[ledger] no {rel} in {root} — is this a Ledger project?", file=sys.stderr)
         return 2
     return subprocess.run(cmd).returncode
+
+
+# The read-only renderers are always the invoking kit's copy: a project on an older
+# kernel may carry them under other names, or not at all, and must still render with the
+# current builder. Each maps to how its tool takes the project.
+_BUILDERS = {"dashboard": "--repo-root", "pack": None, "audit-pack": None}
+_BUILDER_VALUE_FLAGS = {"--out", "--repo-root"}
+
+
+def _split_project(rest: list[str]) -> tuple[str | None, list[str]]:
+    """The one positional project DIR in `rest`, and the arguments without it. A token
+    following a value-taking flag is that flag's value, never the project."""
+    project, kept, skip = None, [], False
+    for token in rest:
+        if skip:
+            kept.append(token)
+            skip = False
+        elif token in _BUILDER_VALUE_FLAGS:
+            kept.append(token)
+            skip = True
+        elif token.startswith("-") or project is not None:
+            kept.append(token)
+        else:
+            project = token
+    return project, kept
+
+
+def _take_flag_value(args: list[str], flag: str) -> str | None:
+    """Remove `flag VALUE` / `flag=VALUE` from `args` and return VALUE (the last one, as
+    argparse would), or None."""
+    value = None
+    i = 0
+    while i < len(args):
+        if args[i] == flag and i + 1 < len(args):
+            value = args[i + 1]
+            del args[i:i + 2]
+        elif args[i].startswith(flag + "="):
+            value = args.pop(i).split("=", 1)[1]
+        else:
+            i += 1
+    return value
+
+
+def _build(cmd: str, root: Path, rest: list[str]) -> int:
+    """Run the kit's builder for `cmd` against one explicitly resolved project: the DIR
+    given, else the project found from the CWD."""
+    project, args = _split_project(rest)
+    flag = _BUILDERS[cmd]
+    named = _take_flag_value(args, flag) if flag else None
+    if named and project and Path(named).resolve() != Path(project).resolve():
+        print(f"[ledger] `ledger {cmd}` was given two projects: {project} and {flag} "
+              f"{named}; name one.", file=sys.stderr)
+        return 2
+    project = project or named
+    target = Path(project).resolve() if project else root
+    if not _is_project(target):
+        return _not_a_project(target)
+    tool = Path(__file__).resolve().parent / DISPATCH[cmd]
+    where = [flag, str(target)] if flag else [str(target)]
+    return subprocess.run([sys.executable, str(tool), *where, *args]).returncode
 
 
 @dataclass(frozen=True)
@@ -416,7 +478,7 @@ def _count_warnings(stream: str) -> int:
 
 def _corpus_present(root: Path) -> bool:
     """True if extracted source text is on disk, so the quotes can be re-checked against it.
-    A fresh clone or a vendored case ships the ledgers but not the git-ignored
+    A fresh clone of a project ships the ledgers but not the git-ignored
     corpus, so the bytes cannot be re-hashed here — only the committed stamp can."""
     extracted = root / "literature" / "extracted"
     return extracted.is_dir() and any(extracted.glob("*.txt"))
@@ -425,19 +487,17 @@ def _corpus_present(root: Path) -> bool:
 def _ledgers(root: Path) -> list[Path]:
     """The project's real verified-claims ledgers (the shipped TEMPLATE is not one)."""
     claims = root / "literature" / "verified_claims"
-    if not claims.is_dir():
-        return []
-    return [p for p in claims.glob("*.md") if p.stem != "TEMPLATE"]
+    return _kit_import("verify_quotes", "literature").ledger_paths(claims)
 
 
-def _kit_import(module: str):
-    """Import a module from the KIT's tools/, whatever project we are pointed at. The
-    config file is plain-file protocol, so the kit's own reader parses a foreign
-    project's config correctly; this keeps one parser rather than a second copy here
-    that could drift."""
-    tools = str(Path(__file__).resolve().parent / "tools")
-    if tools not in sys.path:
-        sys.path.insert(0, tools)
+def _kit_import(module: str, folder: str = "tools"):
+    """Import a module from the KIT's tools/ (or literature/), whatever project we are
+    pointed at. The config and ledger files are plain-file protocol, so the kit's own
+    reader parses a foreign project's correctly; this keeps one parser rather than a
+    second copy here that could drift."""
+    kit_dir = str(Path(__file__).resolve().parent / folder)
+    if kit_dir not in sys.path:
+        sys.path.insert(0, kit_dir)
     return __import__(module)
 
 
@@ -518,7 +578,7 @@ def nearest_profiles(config: dict) -> tuple[list[str], int]:
 
 DEMO_USAGE = """ledger demo [DIR]
 
-Read-only walkthrough of a Ledger project for an evaluator: every commit-time gate in
+Read-only walkthrough of a Ledger project for anyone auditing it: every commit-time gate in
 turn, then the graph views (argument graph, validity assistance, faithfulness worklist).
 
   DIR    the project to tour (default: the one containing the current directory)
@@ -553,7 +613,7 @@ def _demo(root: Path, args: list[str]) -> int:
     worst = 0
     for label, cmd, extra in DEMO_STEPS:
         # Re-checking quotes needs the git-ignored corpus. When ledgers exist but the
-        # corpus does not (a fresh clone or a vendored case), skip the byte re-proof and
+        # corpus does not (a fresh clone of a project), skip the byte re-proof and
         # note the honest local-vs-CI boundary — the stamp is attested by the dedicated
         # `provenance stamps` (manifest) step below, not shown here as a red FAIL.
         if cmd == "verify" and ledgers and not have_corpus:
@@ -634,6 +694,16 @@ def _gate_report(root: Path, step: Step, config: dict, ledgers: list,
 
     rel = DISPATCH[step.command]
     if _command(root, rel, []) is None:
+        if step.command == "doctor":
+            # A broken project is lenient by definition, so the strict rule below cannot
+            # catch it; with the project's own doctor absent, the kit's doctor gives the
+            # verdict, or nothing would ever report the project broken.
+            state, problems = _diagnose(config, root)
+            if state == "broken":
+                return GateReport(step, "fail", 1, "".join(f"{p}\n" for p in problems), 0,
+                                  True, f"this project's kernel has no {rel}; the kit's "
+                                  "doctor diagnoses the project broken",
+                                  CAUSE_KERNEL_MISSING_TOOL)
         # A gate this project's kernel never shipped. Advisory where it would not have
         # bitten anyway; blocking for a strict project where it applies — an absent tool
         # must not read as a satisfied one.
@@ -738,6 +808,14 @@ def _check(root: Path, args: list[str]) -> int:
         print("\nCeiling: the raw corpus is git-ignored and absent here, so committed "
               "stamps are\n         attested, not re-proved from source bytes. Rebuild it "
               "with literature/fetch_paper.sh\n         to verify the bytes locally.")
+    elif any(r.step.command == "verify" and r.status in ("pass", "fail") for r in reports):
+        # Only a quote check that ran can be said to have checked anything.
+        extract_only = _kit_import("verify_quotes", "literature").extract_only_keys(
+            ledgers, root / "literature" / "extracted", root)
+        if extract_only:
+            print(f"\nCeiling: {len(extract_only)} ledger(s) have an extract but no raw source "
+                  "here, so their quotes\n         were checked against the extract only and "
+                  f"the source bytes were not re-hashed:\n         {', '.join(extract_only)}")
 
     failed = [r for r in reports if r.status == "fail"]
     errored = [r for r in reports if r.status == "error"]
@@ -796,7 +874,7 @@ def _takes_content_path(command: str) -> bool:
 # value-taking flag is ever added and missed here, `inspect` stops injecting for
 # invocations using it — a visible exit 2 from a subdirectory, never a silent pass.
 VALUE_FLAGS = {
-    "citations": {"--path", "--numeric", "--claims", "--literature-dir", "--config"},
+    "citations": {"--path", "--numeric", "--literature-dir", "--config"},
     "lint": set(),
 }
 
@@ -891,9 +969,9 @@ def _profiles(args: list[str]) -> int:
             print(f"  {name.ljust(width)}  — {PROFILE_BLURB[name]}")
         print("\nRun `ledger profiles <name>` to print that profile's postures.")
         return 0
-    name = args[0]
-    if name not in PROFILES:
-        print(f"[ledger] unknown profile '{name}'. Known: {', '.join(PROFILES)}",
+    name = canonical_profile(args[0])
+    if name is None:
+        print(f"[ledger] unknown profile '{args[0]}'. Known: {', '.join(PROFILES)}",
               file=sys.stderr)
         return 2
     print(f"# profile: {name} — paste into ledger.config.md")
@@ -956,17 +1034,18 @@ CONFIG_TARGETS = ("profile",)
 
 
 def profile_updates(name: str) -> dict[str, str]:
-    """The 13 postures a profile materialises. project_state is excluded: stamping
+    """The 12 postures a profile materialises. project_state is excluded: stamping
     `configured` onto a half-filled project makes doctor report `broken`, whose gates run
     LENIENT while the config claims strictness."""
-    return {key: value for key, value in PROFILES[name].items() if key in POSTURE_KEYS}
+    profile = PROFILES[canonical_profile(name) or name]
+    return {key: value for key, value in profile.items() if key in POSTURE_KEYS}
 
 
 # Broken projects remain lenient even when project_state says configured.
 STATE_NOTE = {
     "pristine": "the untouched starter kit; nothing to prove yet",
     "drafted": "set up, but the skin is still a draft; gates stay lenient",
-    "configured": "a real subject; all five strict postures are required",
+    "configured": "a real subject; all four strict postures are required",
     "broken": "the declared and derived states disagree",
 }
 
@@ -1008,9 +1087,9 @@ def _parse_profile_request(sub: str, args: list[str], root: Path,
         print(f"[ledger] `config {sub} profile` needs a profile name. "
               f"Known: {', '.join(PROFILES)}", file=sys.stderr)
         return 2
-    name = positional[1]
-    if name not in PROFILES:
-        print(f"[ledger] unknown profile '{name}'. Known: {', '.join(PROFILES)}",
+    name = canonical_profile(positional[1])
+    if name is None:
+        print(f"[ledger] unknown profile '{positional[1]}'. Known: {', '.join(PROFILES)}",
               file=sys.stderr)
         return 2
     if len(positional) > 3:
@@ -1523,8 +1602,8 @@ Everyday work
 
 Audit a project
   ledger demo [DIR]         read-only tour of a project (default: current)
-  ledger dashboard [DIR]    static HTML judge dashboard (stdout or --out)
-  ledger pack DIR --out OUT one-folder judge/audit bundle
+  ledger dashboard [DIR]    static HTML audit dashboard (stdout or --out)
+  ledger pack DIR --out OUT one-folder offline audit bundle
 
 Advanced inspection
   ledger inspect <area> [DIR]
@@ -1544,10 +1623,10 @@ Protocol development
   ledger assess             write/reseal an attested judgement record
   ledger sign               sign the run-records (attestation posture)
   ledger repro A/ B/        measure extraction convergence between two runs
-  ledger faithfulness-eval --emit-blind | --score V.jsonl
+  ledger faithfulness-eval --bench B.jsonl --emit-blind | --score V.jsonl
                             measure a detector's out-of-context rate
   ledger faithfulness-baseline [blind.jsonl]
-                            transparent rule baseline for the benchmark
+                            transparent rule baseline for a benchmark
 
 Run a subcommand with --help for its own options."""
 
@@ -1571,14 +1650,8 @@ def main(argv: list[str] | None = None) -> int:
         return _inspect(root, rest)
     if cmd == "demo":
         return _demo(root, rest)
-    # judge_dashboard has no positional (it reads --repo-root), so translate `dashboard
-    # <DIR>` to the project root and let _run inject the flag. pack keeps its positional:
-    # build_judge_pack.py consumes the DIR itself.
-    if cmd == "dashboard" and rest and not rest[0].startswith("-"):
-        root = Path(rest[0]).resolve()
-        rest = rest[1:]
-        if not _is_project(root):     # a bare dir would render an empty page, exit 0
-            return _not_a_project(root)
+    if cmd in _BUILDERS:
+        return _build(cmd, root, rest)
     if cmd not in DISPATCH:
         print(f"[ledger] unknown command '{cmd}'. Run `ledger --help`.", file=sys.stderr)
         return 2

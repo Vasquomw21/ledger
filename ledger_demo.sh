@@ -1,9 +1,9 @@
 #!/bin/bash
 # ledger_demo.sh — one-command, read-only walkthrough of a Ledger project.
 #
-# For a judge: clone, then (no install needed — pure stdlib):
+# To audit a project: clone, then (no install needed — pure stdlib):
 #   ./ledger_demo.sh                       # tour THIS project
-#   ./ledger_demo.sh cases/covid_origins_ledger   # tour a vendored configured case
+#   ./ledger_demo.sh /path/to/project            # tour another Ledger project
 #
 # It runs the full commit-time gate set read-only — project health, the dashboard, the
 # quote check (corpus-gated), the provenance / citation / structure / assessment

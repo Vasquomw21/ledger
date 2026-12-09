@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ten Simple Rules for Reproducible Computational Research (excerpt)</title>
+</head>
+<body>
+<article>
+<h1>Ten Simple Rules for Reproducible Computational Research</h1>
+<p>Geir Kjetil Sandve, Anton Nekrutenko, James Taylor, Eivind Hovig. PLOS Computational Biology
+9(10): e1003285 (2013). doi:10.1371/journal.pcbi.1003285. An excerpt of Rules 1 and 2, reproduced
+under the article's Creative Commons Attribution licence (CC BY 4.0).</p>
+
+<h2>Rule 1: For Every Result, Keep Track of How It Was Produced</h2>
+<p>Whenever a result may be of potential interest, keep track of how it was produced. When doing
+this, one will frequently find that getting from raw data to the final result involves many
+interrelated steps (single commands, scripts, programs). We refer to such a sequence of steps,
+whether it is automated or performed manually, as an analysis workflow. While the essential part
+of an analysis is often represented by only one of the steps, the full sequence of pre- and
+post-processing steps are often critical in order to reach the achieved result. For every involved
+step, you should ensure that every detail that may influence the execution of the step is
+recorded. If the step is performed by a computer program, the critical details include the name
+and version of the program, as well as the exact parameters and inputs that were used.</p>
+<p>As a minimum, you should at least record sufficient details on programs, parameters, and manual
+procedures to allow yourself, in a year or so, to approximately reproduce the results.</p>
+
+<h2>Rule 2: Avoid Manual Data Manipulation Steps</h2>
+<p>Whenever possible, rely on the execution of programs instead of manual procedures to modify
+data. Such manual procedures are not only inefficient and error-prone, they are also difficult to
+reproduce. If working at the UNIX command line, manual modification of files can usually be
+replaced by the use of standard UNIX commands or small custom scripts.</p>
+</article>
+</body>
+</html>

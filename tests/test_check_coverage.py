@@ -1,6 +1,6 @@
-# Tests for the coverage gate (corpus-free). A cited claim with no role
-# in the argument graph is flagged; a claim situated by an edge, an **Addresses:**,
-# or an assessment passes; bare cites and the off posture are not checked.
+# Tests for the coverage gate (corpus-free). A claim a citation token names with no
+# role in the argument graph is flagged; a claim situated by an edge, an **Addresses:**,
+# or an assessment passes; author–year text and the off posture are not checked.
 import assess_record as ar
 import check_coverage as cc
 
@@ -11,7 +11,8 @@ def _ledger(claims_dir, key, claims, *, extra=()):
     claims_dir.mkdir(parents=True, exist_ok=True)
     lines = ["---", 'paper: "X"', "---", ""]
     for i, (slug, quote) in enumerate(claims, start=1):
-        lines += [f"## Claim {i}: summary", "", f'> "{quote}"', "",
+        # Padded so every quotation is long enough for the quote check to assert.
+        lines += [f"## Claim {i}: summary", "", f'> "{quote} in the sampled waters"', "",
                   f"**ID:** {slug}", "**Location:** Section 1"]
         if i == 1:
             lines += list(extra)
@@ -32,50 +33,50 @@ def _dirs(tmp_path):
 
 def test_unsituated_cited_claim_flagged(tmp_path):
     claims, content, assess = _dirs(tmp_path)
-    _ledger(claims, "andersen_2020", [("fcs", "the furin site is not expected")])
-    _note(content, "The site is not engineered (Andersen 2020 #fcs).")
+    _ledger(claims, "lindqvist_2020", [("dye", "the dye trace is not expected")])
+    _note(content, "The dye was not dumped [@lindqvist_2020:dye].")
     problems = cc.coverage_problems(claims, content, PREFIXES, assess)
-    assert any("#fcs" in p and "no graph role" in p for p in problems)
+    assert any("[@lindqvist_2020:dye]" in p and "no graph role" in p for p in problems)
 
 
 def test_situated_via_edge_passes(tmp_path):
     claims, content, assess = _dirs(tmp_path)
-    _ledger(claims, "andersen_2020", [("fcs", "the furin site is not expected")])
-    _ledger(claims, "segreto_2021", [("eng", "the site implies engineering")],
-            extra=["**Rebuts:** andersen_2020:fcs (grounded by #eng)"])
-    _note(content, "The site is not engineered (Andersen 2020 #fcs).")
+    _ledger(claims, "lindqvist_2020", [("dye", "the dye trace is not expected")])
+    _ledger(claims, "haddad_2021", [("eng", "the dye implies dumping")],
+            extra=["**Rebuts:** lindqvist_2020:dye (grounded by #eng)"])
+    _note(content, "The dye was not dumped [@lindqvist_2020:dye].")
     assert cc.coverage_problems(claims, content, PREFIXES, assess) == []
 
 
 def test_situated_via_addresses_passes(tmp_path):
     claims, content, assess = _dirs(tmp_path)
-    _ledger(claims, "andersen_2020", [("fcs", "the furin site is not expected")],
-            extra=["**Addresses:** fcs-engineering"])
-    _note(content, "The site is not engineered (Andersen 2020 #fcs).")
+    _ledger(claims, "lindqvist_2020", [("dye", "the dye trace is not expected")],
+            extra=["**Addresses:** dye-dumping"])
+    _note(content, "The dye was not dumped [@lindqvist_2020:dye].")
     assert cc.coverage_problems(claims, content, PREFIXES, assess) == []
 
 
 def test_situated_via_assessment_passes(tmp_path):
     claims, content, assess = _dirs(tmp_path)
-    _ledger(claims, "andersen_2020", [("fcs", "the furin site is not expected")])
-    record = ar.build_record("crux-of", "r1", "andersen_2020:fcs",
-                             ["andersen_2020:fcs"], "", "20260613", claims_dir=claims)
+    _ledger(claims, "lindqvist_2020", [("dye", "the dye trace is not expected")])
+    record = ar.build_record("crux-of", "r1", "lindqvist_2020:dye",
+                             ["lindqvist_2020:dye"], "", "20260613", claims_dir=claims)
     ar.write_record(record, assess_dir=assess)
-    _note(content, "The site is not engineered (Andersen 2020 #fcs).")
+    _note(content, "The dye was not dumped [@lindqvist_2020:dye].")
     assert cc.coverage_problems(claims, content, PREFIXES, assess) == []
 
 
-def test_bare_cite_not_checked(tmp_path):
+def test_author_year_text_is_not_checked(tmp_path):
     claims, content, assess = _dirs(tmp_path)
-    _ledger(claims, "andersen_2020", [("fcs", "the furin site is not expected")])
-    _note(content, "Per the proximal-origin analysis (Andersen 2020).")  # no #ref
+    _ledger(claims, "lindqvist_2020", [("dye", "the dye trace is not expected")])
+    _note(content, "Per the tracer analysis (Lindqvist 2020).")
     assert cc.coverage_problems(claims, content, PREFIXES, assess) == []
 
 
 def test_off_skips(tmp_path, monkeypatch, capsys):
     claims, content, assess = _dirs(tmp_path)
-    _ledger(claims, "andersen_2020", [("fcs", "the furin site is not expected")])
-    _note(content, "(Andersen 2020 #fcs)")
+    _ledger(claims, "lindqvist_2020", [("dye", "the dye trace is not expected")])
+    _note(content, "[@lindqvist_2020:dye]")
     rc = _run_main(monkeypatch, claims, content, assess, "off")
     assert rc == 0
     assert "off" in capsys.readouterr().out
@@ -83,8 +84,8 @@ def test_off_skips(tmp_path, monkeypatch, capsys):
 
 def test_required_fails_optional_warns(tmp_path, monkeypatch):
     claims, content, assess = _dirs(tmp_path)
-    _ledger(claims, "andersen_2020", [("fcs", "the furin site is not expected")])
-    _note(content, "The site is not engineered (Andersen 2020 #fcs).")
+    _ledger(claims, "lindqvist_2020", [("dye", "the dye trace is not expected")])
+    _note(content, "The dye was not dumped [@lindqvist_2020:dye].")
     assert _run_main(monkeypatch, claims, content, assess, "required") == 1
     assert _run_main(monkeypatch, claims, content, assess, "warn") == 0
 
@@ -96,36 +97,24 @@ def test_empty_passes(tmp_path, monkeypatch):
     assert _run_main(monkeypatch, claims, content, assess, "required") == 0
 
 
-def test_citation_aliases_survive_an_earlier_resolved_cite(tmp_path):
-    # Two unrelated 'alias' concepts met in this loop: the CITE -> ledger map (passed in,
-    # project-wide) and the addresses of ONE claim (recomputed per cite). The second used
-    # to overwrite the first, so every aliased cite AFTER the first resolved one hit a set
-    # with no .get(). Order matters: extract_citations returns a set, so the ordinary cite
-    # is not reliably first — this pins the fix, not the iteration order.
+def test_every_unsituated_token_is_reported(tmp_path):
     claims, content, assess = _dirs(tmp_path)
-    _ledger(claims, "andersen_2020", [("fcs", "a quote about the site")])
-    _ledger(claims, "drouin_2020", [("no-association", "a quote about eggs")])
-    _note(content, "The site is not engineered (Andersen 2020 #fcs). "
-                   "Eggs are fine (Drouin-Chartier et al. 2020 #no-association).")
-    problems = cc.coverage_problems(claims, content, PREFIXES, assess,
-                                    {"drouin-chartier_2020": "drouin_2020"})
-    # Neither claim is situated, so BOTH must be reported. Before the fix this raised
-    # AttributeError, or silently dropped the aliased cite.
+    _ledger(claims, "lindqvist_2020", [("dye", "a quote about the dye")])
+    _ledger(claims, "moreau_2020", [("no-association", "a quote about nitrate")])
+    _note(content, "The dye was not dumped [@lindqvist_2020:dye]. "
+                   "Nitrate is stable [@moreau_2020:no-association].")
+    problems = cc.coverage_problems(claims, content, PREFIXES, assess)
     assert len(problems) == 2, problems
-    assert any("drouin-chartier 2020 #no-association" in p for p in problems), problems
 
 
-def test_an_aliased_cite_resolves_for_coverage(tmp_path):
+def test_a_token_in_code_is_checked_and_an_escaped_one_is_not(tmp_path):
     claims, content, assess = _dirs(tmp_path)
-    _ledger(claims, "drouin_2020", [("no-association", "a quote about eggs")])
-    _note(content, "Eggs are fine (Drouin-Chartier et al. 2020 #no-association).")
-    # Without the citation-alias map the cite does not resolve, and coverage skips it —
-    # resolving is check_citations' job, so the skip is correct there.
+    _ledger(claims, "lindqvist_2020", [("dye", "the dye trace is not expected")])
+    _note(content, "Write a citation as `[@lindqvist_2020:dye]`.")
+    assert any("no graph role" in p
+               for p in cc.coverage_problems(claims, content, PREFIXES, assess))
+    _note(content, "Write a citation as `\\[@lindqvist_2020:dye]`.")
     assert cc.coverage_problems(claims, content, PREFIXES, assess) == []
-    # With it, the unsituated claim is caught.
-    problems = cc.coverage_problems(claims, content, PREFIXES, assess,
-                                    {"drouin-chartier_2020": "drouin_2020"})
-    assert len(problems) == 1, problems
 
 
 def _run_main(monkeypatch, claims, content, assess, mode):

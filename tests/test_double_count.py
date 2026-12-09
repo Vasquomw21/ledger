@@ -11,7 +11,7 @@ import check_assessment as ca
 def _ledger(claims_dir, key, slug, quote, *, extra=()):
     claims_dir.mkdir(parents=True, exist_ok=True)
     lines = ["---", 'paper: "X"', "---", "",
-             "## Claim 1: summary", "", f'> "{quote}"', "",
+             "## Claim 1: summary", "", f'> "{quote} in the sampled waters"', "",
              f"**ID:** {slug}", "**Location:** Section 1", *extra, ""]
     (claims_dir / f"{key}.md").write_text("\n".join(lines), encoding="utf-8")
 
@@ -68,18 +68,18 @@ def _pair(tmp_path, bracket, *, seal=False):
 
 
 def test_the_finding_carries_the_declared_kind(tmp_path):
-    claims, records = _pair(tmp_path, "[kind: exact-cohort-reuse; the WHI cohort]")
+    claims, records = _pair(tmp_path, "[kind: exact-cohort-reuse; the Delta Survey cohort]")
     findings = ca.double_count_findings(claims, records)
     assert len(findings) == 1
     f = findings[0]
     assert {f.a, f.b} == {"a_2020", "b_2021"}
     assert f.target == "c_2020:cc"
     assert f.kind == "exact-cohort-reuse" and f.kind_label == "exact cohort reuse"
-    assert f.basis == "the WHI cohort"
+    assert f.basis == "the Delta Survey cohort"
 
 
 def test_a_pair_with_a_correlated_record_is_sealed(tmp_path):
-    claims, records = _pair(tmp_path, "[kind: exact-cohort-reuse; WHI]", seal=True)
+    claims, records = _pair(tmp_path, "[kind: exact-cohort-reuse; Delta Survey]", seal=True)
     f = ca.double_count_findings(claims, records)[0]
     assert f.sealed_record == "ab-corr"
 
@@ -100,7 +100,7 @@ def test_no_records_dir_leaves_every_pair_declared_only(tmp_path):
 
 def test_the_finding_serialises_to_plain_data(tmp_path):
     # graph.json carries these, so they must be JSON-shaped, not objects.
-    claims, records = _pair(tmp_path, "[kind: exact-cohort-reuse; WHI]", seal=True)
+    claims, records = _pair(tmp_path, "[kind: exact-cohort-reuse; Delta Survey]", seal=True)
     d = ca.double_count_findings(claims, records)[0].as_dict()
     assert d == {"a": "a_2020", "b": "b_2021", "target": "c_2020:cc",
-                 "kind": "exact-cohort-reuse", "basis": "WHI", "sealed_record": "ab-corr"}
+                 "kind": "exact-cohort-reuse", "basis": "Delta Survey", "sealed_record": "ab-corr"}

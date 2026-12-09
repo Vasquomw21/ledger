@@ -8,9 +8,9 @@ to the binary intake/publish deps. Update this file on any dependency change.
 
 | Tier | Dependency | Purpose |
 |---|---|---|
-| **Demo** | `python3` ≥3.10 | Runs the read-only demo + gates — pure stdlib, **zero installs**. (The `.githooks/pre-commit` invokes system `python3`, maybe 3.9; scripts carry `from __future__ import annotations` so `X \| None` works.) |
-| **Test** (pip `test`) | `pytest>=9,<10` | Runs `tests/` — the enforcement-layer suite; also in CI. |
-| **Intake** (pip `intake`) | `beautifulsoup4>=4.15,<5` (`bs4`) | `build_register.py` / `extract_text.py` — HTML parsing. Pinned: extraction output must stay stable or quote checks flip. |
+| **Demo** | `python3` ≥3.10 | Runs the read-only demo (`python3 ledger_cli.py demo [DIR]`) + gates — pure stdlib, **zero installs**. (The `.githooks/pre-commit` invokes system `python3`, maybe 3.9; scripts carry `from __future__ import annotations` so `X \| None` works.) |
+| **Test** (pip `test`) | `pytest>=9,<10` | Runs `tests/` — the enforcement-layer suite; also in CI. The maintainer suite `dev/tests/` uses it too, run only when named (`pytest dev/tests`; bare `pytest` and `pytest .` skip it). |
+| **Intake** (pip `intake`) | `beautifulsoup4>=4.15,<5` (`bs4`) | `build_register.py` / `extract_text.py` — HTML parsing; `dev/tests/test_onboarding_walkthrough.py` skips without it. Pinned: extraction output must stay stable or quote checks flip. |
 | **Intake** | `lxml>=6.1,<7` | `extract_text.py` — bs4's HTML backend. |
 | **Intake** | `pypdf>=6.13,<7` | `extract_text.py` — PDF text extraction. |
 | **Intake** (binaries, conda) | `jq`, `curl` | `fetch_paper.sh` — JSON parsing + the download ladder. |

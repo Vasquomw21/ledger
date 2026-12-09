@@ -43,6 +43,12 @@ def test_html_enumeration_drops_short_and_orders(tmp_path):
     assert m["fully_enumerable"] is True
 
 
+def test_an_html_manifest_records_the_renderer_version(tmp_path):
+    from html_render import RENDER_VERSION
+    m = eu.build_manifest(_lit(tmp_path), "foo", "essay", "20260101")
+    assert m["render_version"] == RENDER_VERSION
+
+
 def test_manifest_seal_consistent(tmp_path):
     lit = _lit(tmp_path)
     m = eu.build_manifest(lit, "foo", "essay", "20260101")

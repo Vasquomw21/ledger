@@ -14,7 +14,7 @@ from pathlib import Path
 import config_edit
 import init_plan
 import ledger_doctor
-from check_citations import gated_prefixes, parse_config
+from check_citations import gated_prefixes, parse_config, refused_reason
 
 CONFIG_FILE = "ledger.config.md"
 
@@ -48,6 +48,9 @@ def containment_problems(root: Path, config_text: str) -> list[str]:
         if escapes_root(root, prefix):
             found.append(f"gated_paths entry {prefix.strip()!r} resolves outside the "
                          f"project — a parent of it is a link elsewhere.")
+        elif reason := refused_reason(prefix, root.resolve()):
+            found.append(f"gated_paths entry {prefix.strip()!r}: {reason}. The citation "
+                         f"gate would not read it.")
     skin = init_plan.declared_skin_file(config_text)
     if escapes_root(root, skin):
         found.append(f"skin_rules_file {skin!r} resolves outside the project — a parent "

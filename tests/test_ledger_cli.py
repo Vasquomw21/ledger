@@ -19,7 +19,6 @@ from postures import POSTURE_KEYS
 # Where each posture is really read. `ledger check` re-implements this resolution to
 # decide what to DISPLAY, so it must agree with the gates themselves.
 POSTURE_READERS = {
-    "claim_ids": ("check_citations", "claim_mode"),
     "numeric_citations": ("check_citations", "numeric_mode"),
     "provenance": ("check_manifest", "provenance_mode"),
     "structure_layer": ("check_structure", "structure_mode"),
@@ -109,13 +108,17 @@ def test_demo_runs_every_precommit_gate():
 def test_profiles_list(capsys):
     assert lc.main(["profiles"]) == 0
     out = capsys.readouterr().out
-    assert "submission" in out and "pristine" in out
+    assert "release" in out and "pristine" in out
 
 
 def test_profiles_named_prints_postures(capsys):
-    assert lc.main(["profiles", "submission"]) == 0
+    assert lc.main(["profiles", "release"]) == 0
     out = capsys.readouterr().out
     assert "selection_audit" in out and "required" in out
+
+
+def test_release_keeps_attestation_advisory():
+    assert lc.PROFILES["release"]["attestation"] == "warn"
 
 
 def test_profiles_unknown_errors():
@@ -136,8 +139,8 @@ def test_profiles_cover_every_registry_posture():
 
 def test_configured_profiles_are_doctor_valid():
     # configured ⟹ strict (ledger_doctor hard-fails otherwise): a profile that
-    # declares `configured` must set all five strict postures at their block value.
-    strict = {"claim_ids": "required", "numeric_citations": "block",
+    # declares `configured` must set all four strict postures at their block value.
+    strict = {"numeric_citations": "block",
               "provenance": "required", "structure_layer": "required",
               "assessment_layer": "required"}
     for name, prof in lc.PROFILES.items():
@@ -146,18 +149,62 @@ def test_configured_profiles_are_doctor_valid():
             assert not lax, f"configured profile {name} is doctor-invalid: {lax}"
 
 
-def test_dashboard_accepts_positional_dir(tmp_path, monkeypatch):
-    # `ledger dashboard <DIR>` (as DEMO.md documents) must resolve the positional to
-    # the project root, not forward it as a bare arg judge_dashboard would reject.
-    (tmp_path / "ledger.config.md").write_text("project_name: t\n", encoding="utf-8")
+def _builder_argv(monkeypatch):
+    """Record the argv a builder verb hands to subprocess.run instead of running it."""
     calls = []
-    monkeypatch.setattr(lc, "_run",
-                        lambda root, rel, args: calls.append((root, rel, args)) or 0)
-    assert lc.main(["dashboard", str(tmp_path)]) == 0
-    root, rel, args = calls[-1]
-    assert rel == lc.DISPATCH["dashboard"]
-    assert root == tmp_path.resolve()           # positional DIR became the project root
-    assert args == []                           # stripped, not forwarded
+
+    class _Done:
+        returncode = 0
+
+    monkeypatch.setattr(lc.subprocess, "run",
+                        lambda argv, *a, **k: calls.append(argv) or _Done())
+    return calls
+
+
+KIT_TOOLS = REPO_ROOT / "tools"
+
+
+@pytest.mark.parametrize("cmd,tool,how", [
+    ("dashboard", "dashboard.py", "flag"),
+    ("pack", "build_audit_pack.py", "positional"),
+    ("audit-pack", "build_audit_pack.py", "positional"),
+])
+def test_builder_runs_the_kit_copy_against_a_named_dir(tmp_path, monkeypatch, cmd, tool,
+                                                       how):
+    (tmp_path / "ledger.config.md").write_text("project_name: t\n", encoding="utf-8")
+    calls = _builder_argv(monkeypatch)
+    assert lc.main([cmd, str(tmp_path), "--out", "/tmp/x"]) == 0
+    argv = calls[-1]
+    assert argv[1] == str(KIT_TOOLS / tool)      # the kit's copy, never the project's
+    where = ["--repo-root", str(tmp_path.resolve())] if how == "flag" \
+        else [str(tmp_path.resolve())]
+    assert argv[2:] == [*where, "--out", "/tmp/x"]
+
+
+@pytest.mark.parametrize("cmd", ["dashboard", "pack", "audit-pack"])
+def test_builder_without_a_dir_targets_the_cwd_project(tmp_path, monkeypatch, cmd):
+    # The bare form must name the CWD's project explicitly, or the kit's builder would
+    # render the kit itself.
+    (tmp_path / "ledger.config.md").write_text("project_name: t\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    calls = _builder_argv(monkeypatch)
+    assert lc.main([cmd, "--out", "/tmp/x"]) == 0
+    assert str(tmp_path.resolve()) in calls[-1][2:4]
+
+
+def test_builder_reads_a_dir_after_the_out_value(tmp_path, monkeypatch):
+    (tmp_path / "ledger.config.md").write_text("project_name: t\n", encoding="utf-8")
+    calls = _builder_argv(monkeypatch)
+    assert lc.main(["pack", "--out", "/tmp/x", str(tmp_path)]) == 0
+    assert calls[-1][2:] == [str(tmp_path.resolve()), "--out", "/tmp/x"]
+
+
+def test_builder_value_flags_match_the_real_parsers():
+    # A value-taking flag missed here would have its value read as the project DIR.
+    for tool in ("dashboard.py", "build_audit_pack.py"):
+        source = (KIT_TOOLS / tool).read_text(encoding="utf-8")
+        flags = set(re.findall(r'add_argument\("(--[a-z-]+)"', source))
+        assert flags <= lc._BUILDER_VALUE_FLAGS, (tool, flags)
 
 
 def test_dashboard_rejects_nonexistent_project():
@@ -197,16 +244,6 @@ def test_demo_signal_death_counts_as_failure(monkeypatch):
     # A signal-killed step returns a negative code; max(0, -9) must not read as success.
     monkeypatch.setattr(lc, "_run", lambda root, rel, args: -9)
     assert lc.main(["demo", str(REPO_ROOT)]) >= 1
-
-
-def test_dashboard_flag_only_passes_through(monkeypatch):
-    # A leading flag (no positional DIR) leaves the arg list untouched.
-    calls = []
-    monkeypatch.setattr(lc, "_run",
-                        lambda root, rel, args: calls.append((root, rel, args)) or 0)
-    assert lc.main(["dashboard", "--out", "/tmp/x.html"]) == 0
-    _root, _rel, args = calls[-1]
-    assert args == ["--out", "/tmp/x.html"]
 
 
 # --- the step registry -------------------------------------------------------
@@ -295,11 +332,11 @@ def test_posture_choices_cover_every_registry_posture():
 
 
 def test_resolution_never_infers_a_profile_default():
-    # A config identical to `submission` except for one absent posture must resolve that
-    # posture to the KERNEL default, never to submission's value: no authoritative
+    # A config identical to `release` except for one absent posture must resolve that
+    # posture to the KERNEL default, never to release's value: no authoritative
     # profile field exists, so inferring one and resolving through it is circular.
-    config = {k: v for k, v in lc.PROFILES["submission"].items() if k != "selection_audit"}
-    assert lc.PROFILES["submission"]["selection_audit"] == "required"
+    config = {k: v for k, v in lc.PROFILES["release"].items() if k != "selection_audit"}
+    assert lc.PROFILES["release"]["selection_audit"] == "required"
     assert lc.effective_posture(config, "selection_audit") == "off"
 
 
@@ -439,8 +476,9 @@ def test_a_tool_that_cannot_run_is_an_error_not_a_failure(project, green, monkey
 
 
 def test_a_gate_the_kernel_lacks_is_unavailable_not_an_error(project, monkeypatch, capsys):
-    # A vendored case with an older kernel: report the gap, do not fail the project.
+    # A project with an older kernel: report the gap, do not fail the project.
     monkeypatch.setattr(lc, "_is_strict", lambda config, root: False)
+    monkeypatch.setattr(lc, "_diagnose", lambda config, root: ("pristine", []))
     monkeypatch.setattr(lc, "_command", lambda root, rel, args: None)
     assert lc.main(["check", str(project(corpus=True)), "--verbose"]) == 0
     assert "kernel has no" in capsys.readouterr().out
@@ -770,7 +808,7 @@ def test_inspect_forwards_flags_after_the_target_directory(project, monkeypatch,
     ("citations", ["--no-corpus"]),               # store_true
     ("citations", ["--numeric", "block"]),        # an option and its VALUE, not a path
     ("citations", ["--numeric=block"]),           # the single-token form
-    ("citations", ["--no-corpus", "--claims", "required"]),
+    ("citations", ["--no-corpus", "--numeric", "block"]),
 ])
 def test_inspect_still_names_the_content_path_when_flags_are_supplied(
         project, monkeypatch, area, user_args):
@@ -948,7 +986,7 @@ def test_legacy_verbs_stay_routable_though_unadvertised(project, monkeypatch):
     monkeypatch.setattr(lc, "_run",
                         lambda root, rel, args: calls.append(rel) or 0)
     monkeypatch.setattr(lc, "_project_root", lambda: project())
-    for legacy in ("verify", "lint", "analyze", "manifest", "audit-pack"):
+    for legacy in ("verify", "lint", "analyze", "manifest"):
         assert lc.main([legacy]) == 0, legacy
         assert calls[-1] == lc.DISPATCH[legacy]
 
@@ -957,7 +995,7 @@ def test_legacy_verbs_stay_routable_though_unadvertised(project, monkeypatch):
 # A read-only report: it runs no gate and returns no verdict, so nothing here may block
 # a project.
 
-STRICT_CONFIG = ("project_state: configured\nclaim_ids: required\n"
+STRICT_CONFIG = ("project_state: configured\n"
                  "numeric_citations: block\nprovenance: required\n"
                  "structure_layer: required\nassessment_layer: required\n")
 
@@ -978,22 +1016,23 @@ def test_project_state_is_not_a_posture():
 def test_resolve_posture_agrees_with_effective_posture():
     # effective_posture is the gate-facing API; resolve_posture only adds the origin.
     # If they disagree, the report describes a project the gates do not run.
-    for config in ({}, {"claim_ids": "off"}, {"claim_ids": "<placeholder>"}):
+    for config in ({}, {"structure_layer": "off"}, {"structure_layer": "<placeholder>"}):
         for key in lc.POSTURE_KEYS:
             assert lc.resolve_posture(config, key).value == lc.effective_posture(config, key)
 
 
 def test_resolve_posture_marks_origin():
-    assert lc.resolve_posture({"claim_ids": "required"}, "claim_ids") == \
-        lc.Posture("claim_ids", "required", True)
+    key = "structure_layer"
+    assert lc.resolve_posture({key: "required"}, key) == lc.Posture(key, "required", True)
     # Absent, placeholder and unreadable values all fall back — and none reads as
     # "explicit", so a typo cannot masquerade as a deliberate choice.
-    for raw in ({}, {"claim_ids": "<fill me in>"}, {"claim_ids": "yes-please"}):
-        assert lc.resolve_posture(raw, "claim_ids") == lc.Posture("claim_ids", "optional", False)
+    for raw in ({}, {key: "<fill me in>"}, {key: "yes-please"}):
+        assert lc.resolve_posture(raw, key) == lc.Posture(key, "optional", False)
 
 
 def test_resolve_posture_strips_comments_and_case():
-    assert lc.resolve_posture({"claim_ids": "REQUIRED  # why"}, "claim_ids").value == "required"
+    assert lc.resolve_posture({"structure_layer": "REQUIRED  # why"},
+                              "structure_layer").value == "required"
 
 
 def test_profile_differences_is_empty_for_its_own_profile():
@@ -1008,22 +1047,22 @@ def test_profile_differences_ignores_project_state():
 
 
 def test_nearest_profile_is_fewest_differing_postures():
-    config = dict(lc.PROFILES["submission"], attestation="off")   # 1 away from submission
-    assert lc.nearest_profiles(config) == (["submission"], 1)
+    config = dict(lc.PROFILES["release"], attestation="off")   # 1 away from release
+    assert lc.nearest_profiles(config) == (["release"], 1)
 
 
 def test_nearest_profile_reports_every_co_nearest_on_a_tie(monkeypatch):
     # A tie must not silently pick a winner: equidistant means it resembles neither.
     # Synthetic profiles, so the assertion does not depend on the real tables.
     baseline = {k: lc.POSTURE_DEFAULTS[k] for k in lc.POSTURE_KEYS}
-    a = dict(baseline, claim_ids="off")        # 1 away from baseline
+    a = dict(baseline, structure_layer="off")  # 1 away from baseline
     b = dict(baseline, provenance="off")       # also 1 away
     monkeypatch.setattr(lc, "PROFILES", {"a": a, "b": b})
     assert lc.nearest_profiles(baseline) == (["a", "b"], 1)
 
 
 def test_nearest_profiles_is_deterministic_and_ordered():
-    config = {"claim_ids": "off"}
+    config = {"structure_layer": "off"}
     assert lc.nearest_profiles(config) == lc.nearest_profiles(config)
     names, _ = lc.nearest_profiles(config)
     assert names == [n for n in lc.PROFILES if n in names]   # declaration order
@@ -1042,7 +1081,7 @@ def test_config_effective_distinguishes_explicit_from_default(project, capsys):
     root = project(config=STRICT_CONFIG)
     assert lc.main(["config", "effective", str(root)]) == 0
     out = capsys.readouterr().out
-    assert re.search(r"claim_ids\s+required\s+explicit", out)
+    assert re.search(r"structure_layer\s+required\s+explicit", out)
     # attestation is unset in STRICT_CONFIG, so it must read as the kernel default.
     assert re.search(r"attestation\s+off\s+kernel default", out)
 
@@ -1134,13 +1173,14 @@ def test_config_effective_is_in_the_help():
 
 @pytest.fixture
 def real_config(tmp_path):
-    """A project carrying the kit's ACTUAL ledger.config.md, so byte-preservation is
-    asserted against the real file rather than a convenient stub."""
+    """A project carrying the starter ledger.config.md, so byte-preservation is asserted
+    against the real template rather than a convenient stub. The fixture copy is used
+    because a configured project's own config is no longer the template."""
     (tmp_path / "content").mkdir()
     (tmp_path / "literature" / "verified_claims").mkdir(parents=True)
     target = tmp_path / "ledger.config.md"
-    target.write_text((REPO_ROOT / "ledger.config.md").read_text(encoding="utf-8"),
-                      encoding="utf-8")
+    target.write_text((REPO_ROOT / "tests" / "fixtures" / "starter_ledger.config.md")
+                      .read_text(encoding="utf-8"), encoding="utf-8")
     return tmp_path
 
 
@@ -1159,22 +1199,29 @@ def test_profile_updates_never_writes_project_state():
 
 def test_config_diff_is_read_only(real_config, capsys):
     before = (real_config / "ledger.config.md").read_bytes()
-    assert lc.main(["config", "diff", "profile", "submission", str(real_config)]) == 0
+    assert lc.main(["config", "diff", "profile", "release", str(real_config)]) == 0
     assert (real_config / "ledger.config.md").read_bytes() == before
     out = capsys.readouterr().out
-    assert "claim_ids" in out and "Nothing was written" in out
+    assert "structure_layer" in out and "Nothing was written" in out
+
+
+def test_config_effective_names_the_profile_it_was_set_to(real_config, capsys):
+    lc.main(["config", "set", "profile", "release", str(real_config), "--yes"])
+    capsys.readouterr()
+    assert lc.main(["config", "effective", str(real_config)]) == 0
+    assert "release" in capsys.readouterr().out
 
 
 def test_config_diff_on_an_already_matching_project(real_config, capsys):
-    lc.main(["config", "set", "profile", "submission", str(real_config), "--yes"])
+    lc.main(["config", "set", "profile", "release", str(real_config), "--yes"])
     capsys.readouterr()
-    assert lc.main(["config", "diff", "profile", "submission", str(real_config)]) == 0
+    assert lc.main(["config", "diff", "profile", "release", str(real_config)]) == 0
     assert "nothing to change" in capsys.readouterr().out
 
 
 def test_config_set_dry_run_writes_nothing(real_config, capsys):
     before = (real_config / "ledger.config.md").read_bytes()
-    assert lc.main(["config", "set", "profile", "submission", str(real_config),
+    assert lc.main(["config", "set", "profile", "release", str(real_config),
                     "--dry-run"]) == 0
     assert (real_config / "ledger.config.md").read_bytes() == before
     assert "--dry-run: nothing was written." in capsys.readouterr().out
@@ -1185,7 +1232,7 @@ def test_config_set_refuses_without_consent_when_not_a_terminal(real_config, mon
     # A pipe or a CI job is never consent: nobody is looking at the preview.
     _tty(monkeypatch, False)
     before = (real_config / "ledger.config.md").read_bytes()
-    assert lc.main(["config", "set", "profile", "submission", str(real_config)]) == 2
+    assert lc.main(["config", "set", "profile", "release", str(real_config)]) == 2
     assert (real_config / "ledger.config.md").read_bytes() == before
     assert "--yes" in capsys.readouterr().err
 
@@ -1194,7 +1241,7 @@ def test_config_set_declined_at_the_prompt_writes_nothing(real_config, monkeypat
                                                           capsys):
     _tty(monkeypatch, True, reply="n")
     before = (real_config / "ledger.config.md").read_bytes()
-    assert lc.main(["config", "set", "profile", "submission", str(real_config)]) == 0
+    assert lc.main(["config", "set", "profile", "release", str(real_config)]) == 0
     assert (real_config / "ledger.config.md").read_bytes() == before
     assert "Not applied." in capsys.readouterr().out
 
@@ -1202,9 +1249,9 @@ def test_config_set_declined_at_the_prompt_writes_nothing(real_config, monkeypat
 @pytest.mark.parametrize("reply", ["y", "yes", "Y", "YES"])
 def test_config_set_accepted_at_the_prompt_applies(real_config, monkeypatch, reply):
     _tty(monkeypatch, True, reply=reply)
-    assert lc.main(["config", "set", "profile", "submission", str(real_config)]) == 0
+    assert lc.main(["config", "set", "profile", "release", str(real_config)]) == 0
     config = lc._parse_config(real_config)
-    assert config["claim_ids"] == "required"
+    assert config["structure_layer"] == "required"
 
 
 @pytest.mark.parametrize("reply", ["", "n", "no", "later", "Ynot"])
@@ -1212,28 +1259,28 @@ def test_only_an_explicit_yes_counts_as_consent(real_config, monkeypatch, reply)
     # Bare Enter must not apply: the prompt is [y/N], so the default is refusal.
     _tty(monkeypatch, True, reply=reply)
     before = (real_config / "ledger.config.md").read_bytes()
-    assert lc.main(["config", "set", "profile", "submission", str(real_config)]) == 0
+    assert lc.main(["config", "set", "profile", "release", str(real_config)]) == 0
     assert (real_config / "ledger.config.md").read_bytes() == before
 
 
 def test_config_set_yes_applies_and_matches_the_profile(real_config, capsys):
-    assert lc.main(["config", "set", "profile", "submission", str(real_config),
+    assert lc.main(["config", "set", "profile", "release", str(real_config),
                     "--yes"]) == 0
-    assert "Applied 13 change(s)" in capsys.readouterr().out
+    assert "Applied 12 change(s)" in capsys.readouterr().out
     config = lc._parse_config(real_config)
-    for key, value in lc.profile_updates("submission").items():
+    for key, value in lc.profile_updates("release").items():
         assert lc.effective_posture(config, key) == value, key
 
 
 def test_config_set_leaves_project_state_alone(real_config):
     before = lc._parse_config(real_config)["project_state"]
-    lc.main(["config", "set", "profile", "submission", str(real_config), "--yes"])
+    lc.main(["config", "set", "profile", "release", str(real_config), "--yes"])
     assert lc._parse_config(real_config)["project_state"] == before == "pristine"
 
 
 def test_config_set_preserves_every_comment_and_the_line_count(real_config):
     raw = (real_config / "ledger.config.md").read_text()
-    lc.main(["config", "set", "profile", "submission", str(real_config), "--yes"])
+    lc.main(["config", "set", "profile", "release", str(real_config), "--yes"])
     after = (real_config / "ledger.config.md").read_text()
     comments = lambda t: [l for l in t.split("\n") if l.lstrip().startswith("#")]
     assert comments(raw) == comments(after)
@@ -1241,10 +1288,10 @@ def test_config_set_preserves_every_comment_and_the_line_count(real_config):
 
 
 def test_config_set_is_idempotent(real_config, capsys):
-    lc.main(["config", "set", "profile", "submission", str(real_config), "--yes"])
+    lc.main(["config", "set", "profile", "release", str(real_config), "--yes"])
     capsys.readouterr()
     stamp = (real_config / "ledger.config.md").stat().st_mtime_ns
-    assert lc.main(["config", "set", "profile", "submission", str(real_config),
+    assert lc.main(["config", "set", "profile", "release", str(real_config),
                     "--yes"]) == 0
     assert "nothing to change" in capsys.readouterr().out
     assert (real_config / "ledger.config.md").stat().st_mtime_ns == stamp
@@ -1257,21 +1304,21 @@ def test_config_set_refuses_a_file_edited_during_confirmation(real_config, monke
     path = real_config / "ledger.config.md"
 
     def edit_then_confirm(_prompt):
-        path.write_text(path.read_text().replace("claim_ids:           optional",
-                                                 "claim_ids:           off"),
+        path.write_text(path.read_text().replace("structure_layer:     optional",
+                                                 "structure_layer:     off"),
                         encoding="utf-8")
         return True
 
     monkeypatch.setattr(lc, "_confirm", edit_then_confirm)
-    assert lc.main(["config", "set", "profile", "submission", str(real_config)]) == 2
+    assert lc.main(["config", "set", "profile", "release", str(real_config)]) == 2
     assert "changed after the preview" in capsys.readouterr().err
-    assert lc._parse_config(real_config)["claim_ids"] == "off"     # left as found
+    assert lc._parse_config(real_config)["structure_layer"] == "off"   # left as found
 
 
 def test_config_set_preserves_permissions(real_config):
     path = real_config / "ledger.config.md"
     os.chmod(path, 0o600)
-    assert lc.main(["config", "set", "profile", "submission", str(real_config),
+    assert lc.main(["config", "set", "profile", "release", str(real_config),
                     "--yes"]) == 0
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
@@ -1283,7 +1330,7 @@ def test_config_set_refuses_an_occupied_staging_path(real_config, capsys):
     stale.write_text("not ours", encoding="utf-8")
     before = path.read_bytes()
 
-    assert lc.main(["config", "set", "profile", "submission", str(real_config),
+    assert lc.main(["config", "set", "profile", "release", str(real_config),
                     "--yes"]) == 2
 
     assert "already occupied" in capsys.readouterr().err
@@ -1299,7 +1346,7 @@ def test_config_set_never_writes_through_a_symlinked_staging_path(real_config, c
     os.symlink(victim, edit.temp_path(path))
     before = path.read_bytes()
 
-    assert lc.main(["config", "set", "profile", "submission", str(real_config),
+    assert lc.main(["config", "set", "profile", "release", str(real_config),
                     "--yes"]) == 2
 
     assert victim.read_text() == "unrelated"
@@ -1310,7 +1357,7 @@ def test_config_set_refuses_a_malformed_config(real_config, capsys):
     path = real_config / "ledger.config.md"
     path.write_text(path.read_text() + "units_layer warn\n", encoding="utf-8")
     before = path.read_bytes()
-    assert lc.main(["config", "set", "profile", "submission", str(real_config),
+    assert lc.main(["config", "set", "profile", "release", str(real_config),
                     "--yes"]) == 2
     assert path.read_bytes() == before
     assert "neither a comment nor" in capsys.readouterr().err
@@ -1319,15 +1366,15 @@ def test_config_set_refuses_a_malformed_config(real_config, capsys):
 def test_config_diff_reports_a_malformed_config(real_config, capsys):
     path = real_config / "ledger.config.md"
     path.write_text(path.read_text() + "units_layer warn\n", encoding="utf-8")
-    assert lc.main(["config", "diff", "profile", "submission", str(real_config)]) == 2
+    assert lc.main(["config", "diff", "profile", "release", str(real_config)]) == 2
     assert "neither a comment nor" in capsys.readouterr().err
 
 
 def test_config_set_refuses_a_config_with_duplicate_keys(real_config, capsys):
     path = real_config / "ledger.config.md"
-    path.write_text(path.read_text() + "claim_ids: off\n", encoding="utf-8")
+    path.write_text(path.read_text() + "structure_layer: off\n", encoding="utf-8")
     before = path.read_bytes()
-    assert lc.main(["config", "set", "profile", "submission", str(real_config),
+    assert lc.main(["config", "set", "profile", "release", str(real_config),
                     "--yes"]) == 2
     assert path.read_bytes() == before
     assert "declared more than once" in capsys.readouterr().err
@@ -1367,12 +1414,12 @@ def test_malformed_profile_commands_exit_2(real_config, monkeypatch, argv):
 def test_unknown_option_is_rejected_rather_than_ignored(real_config, monkeypatch):
     monkeypatch.setattr(lc, "_project_root", lambda: real_config)
     before = (real_config / "ledger.config.md").read_bytes()
-    assert lc.main(["config", "set", "profile", "submission", "--force"]) == 2
+    assert lc.main(["config", "set", "profile", "release", "--force"]) == 2
     assert (real_config / "ledger.config.md").read_bytes() == before
 
 
 def test_config_set_on_a_non_project_is_2(tmp_path):
-    assert lc.main(["config", "set", "profile", "submission", str(tmp_path)]) == 2
+    assert lc.main(["config", "set", "profile", "release", str(tmp_path)]) == 2
 
 
 def test_config_profile_verbs_are_in_the_help():

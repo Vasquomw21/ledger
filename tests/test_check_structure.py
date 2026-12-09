@@ -11,7 +11,7 @@ def _ledger(claims_dir, key, *, claims=("c-a",), edges=(), fields=()):
     claims_dir.mkdir(parents=True, exist_ok=True)
     lines = ["---", 'paper: "X"', "---", ""]
     for i, slug in enumerate(claims, start=1):
-        lines += [f"## Claim {i}: summary", "", '> "a verbatim quote"', "",
+        lines += [f"## Claim {i}: summary", "", '> "a verbatim quote from the source paper"', "",
                   f"**ID:** {slug}", "**Location:** Section 1"]
         if i == 1:
             lines += list(edges) + list(fields)
@@ -126,3 +126,31 @@ def _run_main(monkeypatch, claims_dir, inquiry, mode):
             "--inquiry", str(inquiry), "--structure", mode]
     monkeypatch.setattr("sys.argv", argv)
     return cs.main()
+
+
+def test_a_grounding_claim_without_a_quotation_fails(tmp_path):
+    claims = tmp_path / "verified_claims"
+    _ledger(claims, "a_2020", edges=["**Supports:** b_2021:c-b (grounded by #c-a)"])
+    path = claims / "a_2020.md"
+    path.write_text(path.read_text(encoding="utf-8").replace('> "a verbatim quote from the source paper"',
+                                                             "> an editorial note only", 1),
+                    encoding="utf-8")
+    _ledger(claims, "b_2021", claims=("c-b",))
+    problems = cs.structure_problems(claims, tmp_path / "inquiry.md")
+    assert any("carries no quotation" in p for p in problems)
+
+
+def test_two_spellings_of_one_pair_still_contradict(tmp_path):
+    claims = tmp_path / "verified_claims"
+    _ledger(claims, "a_2020", claims=("a", "b"),
+            edges=["**Supports:** b (grounded by #a)", "**Rebuts:** c2 (grounded by #c1)"])
+    problems = cs.structure_problems(claims, tmp_path / "inquiry.md")
+    assert any("contradictory edges" in p for p in problems)
+
+
+def test_a_target_whose_id_two_claims_declare_is_unresolved(tmp_path):
+    claims = tmp_path / "verified_claims"
+    _ledger(claims, "a_2020", edges=["**Supports:** b_2021:dup (grounded by #c-a)"])
+    _ledger(claims, "b_2021", claims=("dup", "dup"))
+    problems = cs.structure_problems(claims, tmp_path / "inquiry.md")
+    assert any("target unresolved" in p and "more than one claim" in p for p in problems)

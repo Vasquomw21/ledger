@@ -29,15 +29,19 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
-from check_citations import (claim_header_issues, claim_mode, gated_prefixes,
-                             numeric_mode, parse_config)
+from check_citations import (claim_header_issues, entry_parts, entry_problems, gated_prefixes,
+                             is_gated, numeric_mode, parse_config)
 from check_manifest import provenance_mode, read_frontmatter
 from check_structure import structure_mode
 from check_assessment import assessment_mode
+from check_attestation import DEFAULT_SIGNERS
+from verify_quotes import duplicate_document_problems, ledger_name_problems, ledger_paths
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -46,8 +50,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 # must agree (a contradiction is 'broken').
 DECLARED_STATES = ("pristine", "configured")
 
-# Whether the subject skin is a first draft or the rules the author stands behind. The
-# kit ships a worked example from another project, so a skin holding rule lines is not
+# Whether the subject skin is a first draft or the rules the author stands behind. A
+# skin can hold a worked example from another project, so rule lines in it are not
 # evidence that they are THIS subject's rules — only the author can say that.
 SKIN_STATES = ("draft", "confirmed")
 
@@ -57,7 +61,7 @@ STALENESS_DAYS = 180
 
 # Per-subject fields a real project must fill. unpaywall_email is optional (it
 # only gates one fetch rung); project_root is informational; gated_paths /
-# claim_ids / skin_rules_file / writing_skill ship with working defaults.
+# skin_rules_file / writing_skill ship with working defaults.
 REQUIRED = ["project_name", "deliverable", "source_of_truth", "the_reader", "source_types"]
 
 # The shipped skin ends with this sentinel; a configured project replaces it.
@@ -80,11 +84,7 @@ def warn_claim_numbering(repo_root: Path) -> None:
     """Non-fatal nudge: ledgers whose authored ## Claim N numbers are
     non-contiguous (positional #cN refs silently re-point on reorder)."""
     claims_dir = repo_root / "literature" / "verified_claims"
-    if not claims_dir.is_dir():
-        return
-    for ledger in sorted(claims_dir.glob("*.md")):
-        if ledger.stem == "TEMPLATE":
-            continue
+    for ledger in ledger_paths(claims_dir):
         issue = claim_header_issues(ledger)
         if issue:
             log_warning(f"claim numbering: {issue}")
@@ -157,23 +157,114 @@ def declared_skin_state(config: dict[str, str]) -> str | None:
 
     None keeps the pre-skin_state behaviour: the shape of the file decides. That is a
     heuristic — "does it contain bold text" cannot tell a subject's real rules from the
-    worked example the kit ships — so a project that says which it has is believed over
+    worked example copied from another project — so a project that says which it has is believed over
     the guess."""
     raw = config.get("skin_state", "").split("#", 1)[0].strip().lower()
     return raw if raw in SKIN_STATES else None
 
 
 def gated_paths_missing(config: dict[str, str], repo_root: Path) -> list[str]:
-    """gated_paths entries that do not exist under the repo.
+    """`entry: reason` for each gated_paths entry the citation gate cannot read, read
+    exactly as the gate reads it (check_citations.entry_problems), so the health check
+    and the gate cannot disagree: a directory or a single file, any case, written as a
+    plain path from the project root through no link. The optional surfaces (the
+    finding, assessment prose) are gated before they are written, so their absence is
+    not one."""
+    return entry_problems(gated_prefixes(config), repo_root.resolve())
 
-    A directory OR a single file: the citation gate matches a gated prefix against a
-    path, so naming one file is a legitimate way to gate prose that lives beside
-    ungated prose (a project whose synthesis is content/inquiry.md, not a directory of
-    notes). Requiring a directory here made the gate and its own health check disagree
-    — a project could be gated correctly and still be reported broken. This is a
-    typo-catcher; existence is what it is for."""
-    return [prefix for prefix in gated_prefixes(config)
-            if not (repo_root / prefix).exists()]
+
+CORPUS_SUFFIXES = (".pdf", ".html", ".xml")
+CORPUS_FILES = ("literature/REGISTER.tsv", "literature/REGISTER_review.md")
+DERIVED_FILES = ("content/graph.json", "content/graph.mermaid")
+
+
+def _is_local_only(rel: str) -> bool:
+    """A file git may ignore under a gate input: the local corpus, derived graph files,
+    or OS and Python caches. Nothing a gate takes as evidence or policy is among them;
+    the caller excludes policy files and gated prose before asking."""
+    parts = rel.split("/")
+    if parts[-1] == ".DS_Store" or "__pycache__" in parts:
+        return True
+    if len(parts) == 2 and parts[0] == "literature" and rel.endswith(CORPUS_SUFFIXES):
+        return True
+    return parts[:2] == ["literature", "extracted"] or rel in CORPUS_FILES + DERIVED_FILES
+
+
+EVIDENCE_TREES = ("content", "literature/verified_claims", "literature/units", ".ledger")
+
+
+def _link_problems(root: Path, rels: list[str]) -> list[str]:
+    """Every link on the way to, or anywhere below, a path a gate reads evidence or
+    policy from. git records a link, not what it points to, so a clean status says
+    nothing about the target a gate reads; links there are refused outright."""
+    problems = []
+    for rel in rels:
+        path = root
+        for part in rel.split("/"):
+            path = path / part
+            if path.is_symlink():
+                problems.append(f"{path.relative_to(root).as_posix()} is a link where a gate "
+                                "reads evidence or policy; put the file itself there")
+                break
+        else:
+            if not path.is_dir():
+                continue
+            for dirpath, dirnames, filenames in os.walk(path, followlinks=False):
+                for name in sorted(dirnames + filenames):
+                    found = Path(dirpath) / name
+                    if found.is_symlink():
+                        problems.append(f"{found.relative_to(root).as_posix()} is a link "
+                                        "where a gate reads evidence or policy; put the "
+                                        "file itself there")
+    return problems
+
+
+def ignored_input_problems(config: dict[str, str], repo_root: Path) -> list[str]:
+    """Every file git ignores where a gate reads evidence or policy (the knowledge base,
+    the ledgers and manifests, the config, the skin, the signer list wherever the config
+    puts it, every gated entry), every link there, and every policy file outside the
+    project. A gate would pass on such a file while the commit does not carry it, so
+    pre-commit blocks on any. Git is asked for literal paths, so no configured name is
+    read as pathspec syntax."""
+    root = repo_root.resolve()
+    skin = (config.get("skin_rules_file", "").split("#", 1)[0].strip()
+            or "content/_ledger/skin_rules.md")
+    signers = config.get("attestation_signers", "").split("#", 1)[0].strip()
+    if not signers or signers.startswith("<"):
+        signers = DEFAULT_SIGNERS
+    problems, policy_rel = [], set()
+    for spelt in ("ledger.config.md", skin, signers):
+        parts = entry_parts(spelt)
+        if parts is None:
+            problems.append(f"{spelt!r} is read by the gates; write it as a plain path "
+                            "inside the project, with no '.', '..' or leading '/'")
+            continue
+        resolved = root.joinpath(*parts).resolve()
+        if not resolved.is_relative_to(root):
+            problems.append(f"{spelt} is read by the gates but lies outside the project, "
+                            "so no commit carries it; move it inside the project")
+            continue
+        policy_rel.update(("/".join(parts), resolved.relative_to(root).as_posix()))
+    policy_folded = {rel.casefold() for rel in policy_rel}
+    prefixes = gated_prefixes(config)
+    entries = ["/".join(parts) for p in prefixes if (parts := entry_parts(p))]
+    problems += _link_problems(root, list(dict.fromkeys(
+        [*EVIDENCE_TREES, *sorted(policy_rel), *entries])))
+    spec = [f":(literal,icase){p}"
+            for p in dict.fromkeys(["content", "literature", ".ledger", *policy_rel, *entries])]
+    try:
+        listed = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "-z", "--others", "--ignored",
+             "--exclude-standard", "--", *spec],
+            capture_output=True, text=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError) as e:
+        stderr = getattr(e, "stderr", "") or str(e)
+        return problems + [f"could not ask git which files it ignores: {stderr.strip()}"]
+    for rel in sorted(filter(None, listed.split("\0"))):
+        if (rel.casefold() in policy_folded or is_gated(rel, prefixes, root)
+                or not _is_local_only(rel)):
+            problems.append(f"{rel} is ignored by git, yet a gate reads it")
+    return problems
 
 
 def declared_state(config: dict[str, str]) -> str | None:
@@ -212,7 +303,7 @@ def _derive_state(config: dict[str, str], repo_root: Path) -> tuple[str, list[st
     if not placeholders and not skin_empty and skin_state in (None, "confirmed"):
         missing = gated_paths_missing(config, repo_root)
         for d in missing:
-            problems.append(f"gated_paths entry does not exist: {d}")
+            problems.append(f"gated_paths entry {d}")
         return ("configured" if not problems else "broken"), problems
 
     if skin_state == "confirmed" and skin_empty:
@@ -253,13 +344,10 @@ def diagnose(config: dict[str, str], repo_root: Path) -> tuple[str, list[str]]:
 def strict_posture_gaps(config: dict[str, str]) -> list[tuple[str, str, str, str]]:
     """(key, current, wanted, why) for each strict posture this config has not adopted.
 
-    A configured subject must adopt them so the gates actually bite: claim_ids closes
-    right-paper-wrong-claim; numeric blocks unresolvable markers; provenance requires a
-    fresh stamp; structure_layer blocks an ungrounded/dangling edge; assessment_layer
-    blocks an unsealed/stale judgement."""
+    A configured subject must adopt them so the gates actually bite: numeric blocks
+    unresolvable markers; provenance requires a fresh stamp; structure_layer blocks an
+    ungrounded/dangling edge; assessment_layer blocks an unsealed/stale judgement."""
     postures = [
-        ("claim_ids", claim_mode(config), "required",
-         "every cite names the specific quoted claim it rests on"),
         ("numeric_citations", numeric_mode(config), "block",
          "numeric/superscript markers, which can't resolve to a ledger, are rejected"),
         ("provenance", provenance_mode(config), "required",
@@ -270,6 +358,20 @@ def strict_posture_gaps(config: dict[str, str]) -> list[tuple[str, str, str, str
          "every judgement record is sealed, grounded, and bound to its claim"),
     ]
     return [gap for gap in postures if gap[1] != gap[2]]
+
+
+# Keys a config may still carry that no gate reads any more, and what replaced them.
+RETIRED_KEYS = {
+    "claim_ids": "every citation token [@key:slug] must name a claim's declared **ID:**, "
+                 "whatever this says",
+}
+
+
+def retired_key_notices(config: dict[str, str]) -> list[str]:
+    """One notice per retired key the config still declares, so a reader of the file is
+    not left believing it governs anything."""
+    return [f"{key}: is retired and read by no gate — {why}; delete the line"
+            for key, why in RETIRED_KEYS.items() if config.get(key, "").strip()]
 
 
 def semantic_blocking(config: dict[str, str], repo_root: Path) -> list[str]:
@@ -287,14 +389,30 @@ def blocking_problems(config: dict[str, str], repo_root: Path) -> list[str]:
     A configured project is strict by definition, so a lax posture bundle fails here
     exactly as it fails at every gate. A caller that read only diagnose() would accept a
     project the real doctor rejects; main() renders this rather than restating it."""
+    duplicates = duplicate_ledger_problems(repo_root)
     state, problems = diagnose(config, repo_root)
     if state == "broken":
-        return problems
+        return duplicates + problems
     if state != "configured":
-        return []
-    return (semantic_blocking(config, repo_root)
-            + [f"{key} is '{current}', set '{wanted}' so {why}"
-               for key, current, wanted, why in strict_posture_gaps(config)])
+        return duplicates
+    return duplicates + semantic_blocking(config, repo_root) + [
+        f"{key} is '{current}', set '{wanted}' so {why}"
+        for key, current, wanted, why in strict_posture_gaps(config)]
+
+
+def misnamed_ledger_problems(repo_root: Path) -> list[str]:
+    """Files in verified_claims/ that break the naming convention (<key>.md, the key in
+    lower case letters, digits, '_' and '-'), so no gate reads them as ledgers. A
+    warning: the convention keeps collaborators' citations spelt alike, while a
+    document ledgered twice is what duplicate_ledger_problems blocks."""
+    claims_dir = repo_root / "literature" / "verified_claims"
+    return [f"literature/verified_claims/{problem}"
+            for problem in ledger_name_problems(claims_dir)]
+
+
+def duplicate_ledger_problems(repo_root: Path) -> list[str]:
+    """Ledgers that describe one document. Blocking in every project state."""
+    return duplicate_document_problems(repo_root / "literature" / "verified_claims")
 
 
 def strict_mode(config: dict[str, str], repo_root: Path) -> bool:
@@ -313,6 +431,9 @@ def main() -> int:
     parser.add_argument("--print-strict", action="store_true",
                         help="print 'strict' (configured subject) or 'lenient' and exit 0 — "
                         "a machine-readable handle for the pre-commit gate")
+    parser.add_argument("--check-ignored", action="store_true",
+                        help="exit 1 if git ignores a file a gate reads, or a policy file "
+                        "lies outside the project — for the pre-commit gate")
     parser.add_argument("--config", default=str(REPO_ROOT / "ledger.config.md"),
                         help="override ledger.config.md location (tests)")
     parser.add_argument("--repo-root", default=str(REPO_ROOT),
@@ -331,7 +452,23 @@ def main() -> int:
         print("strict" if strict_mode(config, repo_root) else "lenient")
         return 0
 
+    if args.check_ignored:
+        hidden = ignored_input_problems(config, repo_root)
+        for problem in hidden:
+            log_error(problem)
+        return 1 if hidden else 0
+
     state, problems = diagnose(config, repo_root)
+    for notice in retired_key_notices(config):
+        log_warning(notice)
+
+    if misnamed := misnamed_ledger_problems(repo_root):
+        log_warning("files in verified_claims/ that break the naming convention, so no "
+                    "gate reads them as ledgers:\n  - " + "\n  - ".join(misnamed))
+    if duplicates := duplicate_ledger_problems(repo_root):
+        log_error("one document is ledgered more than once:\n  - "
+                  + "\n  - ".join(duplicates))
+        return 1
 
     if state == "broken":
         log_error("project is half-configured (bootstrap did not finish):\n  - "

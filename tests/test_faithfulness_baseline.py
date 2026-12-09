@@ -1,17 +1,36 @@
+import pytest
+
 import faithfulness_baseline as fb
-import faithfulness_eval as fe
+
+# One synthetic pair per rule: the kit ships no benchmark, so each rule is pinned by
+# an example of the misuse it names.
+RULE_CASES = [
+    ("the gauge readings are consistent with a single upstream source",
+     "This proves the nitrate came from one farm.", "categorical"),
+    ("an upstream source cannot be excluded",
+     "An upstream source is most likely.", "likelihood"),
+    ("runoff might carry the dye downstream",
+     "The dye was carried downstream by runoff.", "hedge"),
+    ("nitrate was associated with fertiliser use",
+     "Two separate lines of evidence point the same way.", "independence"),
+    ("the effect appeared in the diabetic subgroup",
+     "The effect holds in the general population.", "subgroup"),
+    ("high nitrate was associated with algal blooms",
+     "High nitrate causes algal blooms.", "causation"),
+]
 
 
-def test_baseline_scores_benchmark_above_trivial():
-    bench = fe.load_bench(fe.BENCH)
-    verdicts = {}
-    for case in fe.blind_view(bench):
-        verdict, _rationale = fb.verdict(case)
-        verdicts[case["id"]] = verdict
-    score = fe.score(bench, verdicts)
-    assert score["n_scored"] == 18
-    assert score["recall"] >= 0.8
-    assert score["specificity"] >= 0.8
+@pytest.mark.parametrize("quote,inference,reason", RULE_CASES)
+def test_each_rule_flags_its_misuse(quote, inference, reason):
+    verdict, rationale = fb.verdict({"quote": quote, "inference": inference})
+    assert verdict == "out-of-context"
+    assert reason in rationale
+
+
+def test_a_scope_preserving_restatement_is_apt():
+    verdict, _ = fb.verdict({"quote": "concentrations peaked each winter",
+                             "inference": "Concentrations peaked in winter."})
+    assert verdict == "apt"
 
 
 def test_baseline_main_emits_jsonl(tmp_path, capsys):

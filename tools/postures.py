@@ -1,7 +1,7 @@
 # === SCRIPT: Canonical posture registry — one source for the config postures ===
 # Every gate posture declared in ledger.config.md appears here exactly once: its key,
-# a human label (for judge-facing surfaces), and the value at which the gate BLOCKS.
-# The operator dashboard (ledger_status) and the judge pack (build_judge_pack) both
+# a human label (for reader-facing surfaces), and the value at which the gate BLOCKS.
+# The operator dashboard (ledger_status) and the audit pack (build_audit_pack) both
 # derive their posture enumerations from this list, so a newly added posture cannot
 # silently miss a consumer. A drift-guard test (tests/test_postures.py) pins the two
 # consumers + the ledger.config.md template to this set.
@@ -12,7 +12,6 @@ from __future__ import annotations
 # (key, label, block_value). block_value is the posture value at which the gate bites
 # (all "required" except numeric_citations, which is off/warn/block).
 POSTURES: list[tuple[str, str, str]] = [
-    ("claim_ids",         "Stable claim IDs",            "required"),
     ("numeric_citations", "Numeric-citation gate",       "block"),
     ("provenance",        "Source provenance + stamps",  "required"),
     ("structure_layer",   "Claim-graph structure",       "required"),

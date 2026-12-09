@@ -5,8 +5,8 @@
 # boundaries survive with JavaScript disabled; and every pack action opens a trace ANCHOR,
 # never the page top.
 import assess_record as ar
-import build_judge_pack as bjp
-import judge_dashboard as jd
+import build_audit_pack as bjp
+import dashboard as jd
 
 FINDING = ('---\nauthor: R. Curator\ndate: "20260615"\n---\n\n'
            "# Finding\n\nThe authored lesson, stated first.\n\n## Detail\nMore.\n")
@@ -29,29 +29,29 @@ def _full_project(tmp_path, *, finding=FINDING):
     assess = content / "assessments"
     (assess / "_records").mkdir(parents=True)
     (content / "inquiry.md").write_text("# Inquiry\n", encoding="utf-8")
-    # sealed WHI pair (typed), declared-only null pair (typed), unrelated rhetorical flag
-    _ledger(claims, "chen_2021", "whi", "WHI finding", extra=[
-        "**Supports:** zhao_2022:harmful (grounded by #whi)",
-        "**Correlated-with:** sun_2021:whi (grounded by #whi) "
-        "[kind: exact-cohort-reuse; both identify the WHI cohort]"])
-    _ledger(claims, "sun_2021", "whi", "WHI finding too",
-            extra=["**Supports:** zhao_2022:harmful (grounded by #whi)"])
-    _ledger(claims, "dehghan_2020", "pool", "pooled null", extra=[
-        "**Supports:** drouin_2020:null (grounded by #pool)",
-        "**Correlated-with:** rong_2013:pool (grounded by #pool) "
+    # sealed Delta Survey pair (typed), declared-only null pair (typed), unrelated rhetorical flag
+    _ledger(claims, "patel_2021", "delta", "Delta Survey finding", extra=[
+        "**Supports:** tanaka_2022:harmful (grounded by #delta)",
+        "**Correlated-with:** ng_2021:delta (grounded by #delta) "
+        "[kind: exact-cohort-reuse; both identify the Delta Survey cohort]"])
+    _ledger(claims, "ng_2021", "delta", "Delta Survey finding too",
+            extra=["**Supports:** tanaka_2022:harmful (grounded by #delta)"])
+    _ledger(claims, "kimura_2020", "pool", "pooled null", extra=[
+        "**Supports:** moreau_2020:null (grounded by #pool)",
+        "**Correlated-with:** silva_2013:pool (grounded by #pool) "
         "[kind: overlapping-pools; overlapping cohorts of the same design]"])
-    _ledger(claims, "rong_2013", "pool", "pooled null too",
-            extra=["**Supports:** drouin_2020:null (grounded by #pool)"])
-    _ledger(claims, "zhao_2022", "harmful", "eggs are harmful")
-    _ledger(claims, "drouin_2020", "null", "no association")
+    _ledger(claims, "silva_2013", "pool", "pooled null too",
+            extra=["**Supports:** moreau_2020:null (grounded by #pool)"])
+    _ledger(claims, "tanaka_2022", "harmful", "nitrate is harmful")
+    _ledger(claims, "moreau_2020", "null", "no association")
 
     def record(**kw):
         ar.write_record(ar.build_record(claims_dir=claims, **kw), assess_dir=assess)
 
-    record(kind="correlated-with", rec_id="whi-double-count", subject="chen_2021:whi",
-           grounding=["chen_2021:whi", "sun_2021:whi"], span="", assessed_date="20260101")
-    record(kind="rhetorical", rec_id="zhao-flag", subject="zhao_2022:harmful",
-           grounding=["zhao_2022:harmful"], span="harmful", assessed_date="20260102")
+    record(kind="correlated-with", rec_id="delta-double-count", subject="patel_2021:delta",
+           grounding=["patel_2021:delta", "ng_2021:delta"], span="", assessed_date="20260101")
+    record(kind="rhetorical", rec_id="tanaka-flag", subject="tanaka_2022:harmful",
+           grounding=["tanaka_2022:harmful"], span="harmful", assessed_date="20260102")
     if finding is not None:
         (content / "finding.md").write_text(finding, encoding="utf-8")
     return tmp_path
@@ -153,7 +153,7 @@ def test_the_boundaries_are_visible_without_javascript(tmp_path):
     # the relevant sealed record is open, not folded into <details>
     judged = dash[dash.index('id="judgements"'):dash.index('id="interpretation"')]
     head, _, _tail = judged.partition("<details")
-    assert "whi-double-count" in head
+    assert "delta-double-count" in head
 
 
 # ---- pack actions open a trace anchor, never the page top -------------------

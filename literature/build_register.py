@@ -452,17 +452,14 @@ def apply_overrides(records: list[dict], overrides: dict[str, dict]) -> int:
 
 def load_verified_keys() -> set[str]:
     """Keys (author_year) with a verified_claims file already."""
-    if not CLAIMS_DIR.exists():
-        return set()
+    from verify_quotes import ledger_paths
     keys = set()
-    for p in CLAIMS_DIR.iterdir():
-        if p.suffix == ".md" and p.stem != "TEMPLATE":
-            # Strip any trailing _keyword so bare "<author>_<year>" and
-            # "<author>_<year>_topic" both canonicalise to author_year.
-            stem = p.stem.lower()
-            m = re.match(r"^([a-z][a-z\-_]*?)_(\d{4})([a-z]?)", stem)
-            if m:
-                keys.add(f"{m.group(1)}_{m.group(2)}{m.group(3)}")
+    for p in ledger_paths(CLAIMS_DIR):
+        # Strip any trailing _keyword so bare "<author>_<year>" and
+        # "<author>_<year>_topic" both canonicalise to author_year.
+        m = re.match(r"^([a-z][a-z\-_]*?)_(\d{4})([a-z]?)", p.stem)
+        if m:
+            keys.add(f"{m.group(1)}_{m.group(2)}{m.group(3)}")
     return keys
 
 
@@ -473,14 +470,10 @@ def load_ledger_records() -> dict[str, dict]:
     authority over the filename/metadata heuristics. Carries the durable locators
     (doi/pmcid/url) and the source file alongside source_sha256 so the register
     can flag a ledger that names its bytes but no durable source."""
-    from verify_quotes import read_frontmatter
+    from verify_quotes import ledger_paths, read_frontmatter
     out: dict[str, dict] = {}
-    if not CLAIMS_DIR.exists():
-        return out
-    for p in CLAIMS_DIR.iterdir():
-        if p.suffix != ".md" or p.stem == "TEMPLATE":
-            continue
-        m = re.match(r"^([a-z][a-z\-_]*?)_(\d{4})([a-z]?)", p.stem.lower())
+    for p in ledger_paths(CLAIMS_DIR):
+        m = re.match(r"^([a-z][a-z\-_]*?)_(\d{4})([a-z]?)", p.stem)
         if not m:
             continue
         key = f"{m.group(1)}_{m.group(2)}{m.group(3)}"
@@ -820,6 +813,9 @@ def main() -> int:
         print(f"[INFO]   {name} -> {target}")
     if len(planned_links) > 15:
         print(f"[INFO]   ... and {len(planned_links) - 15} more")
+    if planned_links:
+        print("[NOTE] these links help lookups by key only: a ledger's file: must name the "
+              "real file (the target), since a source reached through a link is refused")
 
     return 0
 

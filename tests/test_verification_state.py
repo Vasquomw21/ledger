@@ -4,11 +4,10 @@ import json
 import sys
 from pathlib import Path
 
-import build_judge_pack as bjp
-import judge_dashboard as jd
-from verify_quotes import ledger_body, sha256_text, run_record_digest
+import build_audit_pack as bjp
+import dashboard as jd
+from verify_quotes import VERIFIER_VERSION, ledger_body, run_record_digest, sha256_text
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
 
 SOURCE_HTML = "<html><body><p>the quoted sentence</p></body></html>"
 
@@ -18,7 +17,7 @@ def _ledger_text(key: str, source_rel: str, source_hash: str) -> str:
         "---", f'paper: "{key} (2020)"', 'doi: "10.1/x"',
         f'file: "{source_rel}"', 'source_version: "published"', 'retrieved: "20260101"',
         f"source_sha256: {source_hash}", "extract_sha256: " + ("e" * 64),
-        "body_sha256: __BODY__", 'verifier_version: "2"',
+        "body_sha256: __BODY__", f'verifier_version: "{VERIFIER_VERSION}"',
         'verified_verdict: "pass"', 'verified_date: "20260101"', "---", "",
         f"# Verified Claims — {key}", "",
         "## Claim 1: the claim", "", '> "the quoted sentence"', "",
@@ -40,7 +39,7 @@ def _stamp(claims_dir: Path, key: str, source_rel: str, source_hash: str) -> Non
         "doi": "10.1/x", "extract_sha256": "e" * 64, "extract_tool": "extract_text.py",
         "extract_tool_version": "test=1", "file": source_rel, "key": key, "pmcid": "",
         "retrieved": "20260101", "source_sha256": source_hash, "url": "",
-        "verified_date": "20260101", "verified_verdict": "pass", "verifier_version": "2",
+        "verified_date": "20260101", "verified_verdict": "pass", "verifier_version": VERIFIER_VERSION,
     }
     record["record_sha256"] = run_record_digest(record)
     runs = claims_dir / "_runs"
@@ -254,12 +253,87 @@ def test_the_dashboard_renders_the_ceiling(tmp_path):
     assert 'class="ceiling"' in html
 
 
-def test_every_shipped_case_is_attested_and_says_so(tmp_path):
-    # The real artefacts a judge opens: raw sources are git-ignored, so every case must
-    # land on 'attested' and none may read as a guarantee.
-    cases = sorted(p for p in (REPO_ROOT / "cases").iterdir() if p.is_dir())
-    assert cases, "no vendored cases found"
-    for case in cases:
-        state = jd.verification_state(case, artefact="pack")
-        assert state["level"] == "attested", f"{case.name}: {state['unattested']}"
-        assert state["quote_badge"] == "Attested", case.name
+def test_a_source_path_outside_the_artefact_is_not_included(tmp_path):
+    root = _project(tmp_path, with_corpus=True)
+    outside = root / "literature" / "x_2020.html"
+    _stamp(root / "literature" / "verified_claims", "x_2020", str(outside),
+           sha256_text(SOURCE_HTML))
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    assert jd.verification_state(root, bundle_dir=bundle)["corpus_included"] is False
+
+
+def test_a_symlink_out_of_the_artefact_is_not_included(tmp_path):
+    root = _project(tmp_path, with_corpus=True)
+    bundle = tmp_path / "bundle"
+    (bundle / "literature").mkdir(parents=True)
+    (bundle / "literature" / "x_2020.html").symlink_to(root / "literature" / "x_2020.html")
+    assert jd.verification_state(root, bundle_dir=bundle)["corpus_included"] is False
+
+
+def test_a_stamp_binding_an_extract_is_never_attested_or_reproducible(tmp_path):
+    root = _project(tmp_path)
+    bound = "literature/extracted/x_2020.txt"
+    _stamp(root / "literature" / "verified_claims", "x_2020", bound, sha256_text(SOURCE_HTML))
+    bundle = tmp_path / "bundle"
+    (bundle / "literature" / "extracted").mkdir(parents=True)
+    (bundle / bound).write_text(SOURCE_HTML, encoding="utf-8")
+    state = jd.verification_state(root, bundle_dir=bundle, artefact="pack")
+    assert state["level"] == "unverified" and state["corpus_included"] is False
+
+
+def test_a_source_shipped_as_a_link_inside_the_bundle_is_not_included(tmp_path):
+    root = _project(tmp_path, with_corpus=True)
+    bundle = tmp_path / "bundle"
+    (bundle / "literature").mkdir(parents=True)
+    (bundle / "real.html").write_text(SOURCE_HTML, encoding="utf-8")
+    (bundle / "literature" / "x_2020.html").symlink_to(bundle / "real.html")
+    state = jd.verification_state(root, bundle_dir=bundle, artefact="pack")
+    assert state["corpus_included"] is False and state["quote_badge"] != "Guaranteed"
+
+
+def test_a_project_source_reached_through_a_link_is_unattested(tmp_path):
+    root = _project(tmp_path)
+    (root / "real.html").write_text(SOURCE_HTML, encoding="utf-8")
+    (root / "literature" / "x_2020.html").symlink_to(root / "real.html")
+    assert jd.verification_state(root, artefact="pack")["level"] == "unverified"
+
+
+def test_a_citation_into_a_ledger_with_a_refused_binding_is_not_linked(tmp_path):
+    root = _project(tmp_path)
+    ledger = root / "literature" / "verified_claims" / "x_2020.md"
+    cite = jd.citation_resolver(root, root / "content" / "finding.md",
+                                href=lambda key, slug: f"{key}#{slug}")
+    for bound, linked in (("literature/x_2020.html", True),
+                          ("literature/extracted/x_2020.txt", False)):
+        ledger.write_text(f'---\nfile: "{bound}"\n---\n\n## Claim 1: c\n\n'
+                          '> "a quotation long enough for the gate to assert"\n\n'
+                          "**ID:** the-claim\n", encoding="utf-8")
+        assert (cite("x_2020", "the-claim") is not None) is linked, bound
+
+
+def test_a_citation_whose_local_source_is_a_link_is_not_linked(tmp_path):
+    root = _project(tmp_path)
+    ledger = root / "literature" / "verified_claims" / "x_2020.md"
+    ledger.write_text('---\nfile: "literature/x_2020.htm"\n---\n\n## Claim 1: c\n\n'
+                      '> "a quotation long enough for the gate to assert"\n\n'
+                      "**ID:** the-claim\n", encoding="utf-8")
+    cite = jd.citation_resolver(root, root / "content" / "finding.md",
+                                href=lambda key, slug: f"{key}#{slug}")
+    (root / "real.htm").write_text(SOURCE_HTML, encoding="utf-8")
+    (root / "literature" / "x_2020.htm").symlink_to(root / "real.htm")
+    assert jd.citation_resolver(root, root / "content" / "finding.md")("x_2020",
+                                                                       "the-claim") is None
+    (root / "literature" / "x_2020.htm").rename(root / "literature" / "x_2020.lnk")
+    (root / "literature" / "x_2020.htm").write_text(SOURCE_HTML, encoding="utf-8")
+    assert cite("x_2020", "the-claim") is not None
+
+
+def test_the_pack_does_not_exempt_a_refused_binding_from_its_leftover_check(tmp_path):
+    root = _project(tmp_path)
+    bound = "literature/extracted/x_2020.txt"
+    _stamp(root / "literature" / "verified_claims", "x_2020", bound, sha256_text(SOURCE_HTML))
+    out = tmp_path / "out"
+    (out / "literature" / "extracted").mkdir(parents=True)
+    (out / bound).write_text("x", encoding="utf-8")
+    assert bjp.leftover_files(root, out, []) == [bound]

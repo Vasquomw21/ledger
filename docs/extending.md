@@ -11,16 +11,16 @@ The **kernel** is the machinery copied verbatim into every project: the intake p
 in `tools/`, the travelling citation hook, the pre-commit and CI wiring. The **skin** is the thin
 per-subject layer you author. `ledger_doctor` enforces the seam mechanically — a project is
 `pristine` (untouched kit), `configured` (skin filled, all strict postures adopted), or `broken`
-(a declared state its files contradict). Every vendored case under `cases/` carries a full duplicated
-kernel; a `diff` across two of them shows what is kernel (identical) and what is skin (differs).
+(a declared state its files contradict). Every project carries a full copy of the kernel, so a
+`diff` across two projects shows what is kernel (identical) and what is skin (differs).
 
-What is kernel, and the evidence it is domain-neutral (file-level diff across two real projects):
+What is kernel, and why it carries no subject:
 
-| Kernel artefact | Function | Evidence of neutrality |
+| Kernel artefact | Function | Why it is domain-neutral |
 |---|---|---|
-| `literature/fetch_paper.sh` | retry-ladder source downloader with identity validation | byte-identical across two subjects |
-| `literature/check.sh` | pre-download register lookup | 1-line diff (a path in an error string) |
-| `literature/build_register.py` | source register from disk + ledgers | 2-hunk diff, both path-portability refactors |
+| `literature/fetch_paper.sh` | retry-ladder source downloader with identity validation | works from a DOI, PMC id or title; no subject terms |
+| `literature/check.sh` | pre-download register lookup | reads the project's own register |
+| `literature/build_register.py` | source register from disk + ledgers | self-locating; reads only the project's files |
 | `literature/extract_text.py` | greppable text from PDF/HTML | self-locating; zero domain terms |
 | `literature/verify_quotes.py` | mechanical quote verifier (normalised matching, exact numbers) | self-locating; zero domain terms |
 | `.claude/hooks/verify-citations.sh` | block prose citing an undownloaded/unquoted source | resolves `literature/` relative to its own location, so it travels to any clone |
@@ -46,9 +46,9 @@ both of them write.
    `deliverable`, `source_of_truth`, `the_reader` (names the Mara reader), `source_types`,
    `unpaywall_email`, and `gated_paths` (the prose dirs the citation gate covers). Flip
    `project_state: configured` — which makes the project **strict by definition**: `ledger_doctor`
-   then requires `claim_ids: required`, `numeric_citations: block`, `provenance: required`,
-   `structure_layer: required`, `assessment_layer: required`. **Set those five in the same edit**
-   (paste a block from `python3 ledger_cli.py profiles strict-local`, or `submission`) — otherwise
+   then requires `numeric_citations: block`, `provenance: required`,
+   `structure_layer: required`, `assessment_layer: required`. **Set those four in the same edit**
+   (paste a block from `python3 ledger_cli.py profiles strict-local`, or `release`) — otherwise
    `ledger_doctor` reports `broken` at step 4. To run softer, stay `pristine`.
 3. **Write the skin** — `content/_ledger/skin_rules.md` (subject-specific writing rules) and the
    gated content dirs (`content/concept_notes/`, `content/literature_reviews/`). Rules given to
@@ -56,7 +56,9 @@ both of them write.
    sharpen them and set `skin_state: confirmed`; a skin of filler would be worse than one that
    admits it is empty.
 4. **Prove the loop** on one real source — fetch, extract, write the ledger, stamp, then cite.
-   Substitute `KEY` (a short source id) and `PMCID` (or use `--doi` / `--title`):
+   [`getting-started.md`](getting-started.md) runs this whole path, citation and commit included,
+   on a shipped example source. Substitute `KEY` (a short source id) and `PMCID` (or use `--doi` /
+   `--title`):
 
    ```bash
    # a. fetch the primary source into literature/ (PMCID → PMC body HTML)
@@ -73,7 +75,7 @@ both of them write.
    `python3 ledger_cli.py doctor` should now report `configured`.
 
 `python3 ledger_cli.py profiles` prints copy-paste posture blocks
-(`pristine`/`strict-local`/`submission`) so you needn't set the ~13 flags by hand.
+(`pristine`/`strict-local`/`release`) so you needn't set the 12 flags by hand.
 
 ## 2. Extend the interchange taxonomy
 
@@ -88,7 +90,7 @@ edit across code + published schema, and `tests/test_interchange.py` fails until
    an edge is assessed by a `kind: edge` record keyed on target+grounding, so nothing changes there.)
 3. Give it semantics only where needed. The assessed `supports`/`rebuts` subset is defined ONCE as
    `check_assessment.ASSESSED_EDGE_TYPES` and imported by `build_graph`, `analyze_graph`,
-   `judge_dashboard`, and `faithfulness_probe`; contradiction is hardcoded in `check_structure.py`.
+   `dashboard`, and `faithfulness_probe`; contradiction is hardcoded in `check_structure.py`.
    (`analyze_graph.SUPPORT_TYPES` is a SEPARATE set — the `supports`/`depends-on` dependency spine —
    not the assessed subset.) A label-only type resolves and renders without
    touching these; a type with argument force does not.
@@ -106,7 +108,7 @@ deterministic slug rule — no code, no schema enum, no gate. It is advisory.
 ## 3. Add a gate/posture
 
 Every posture flows through the canonical registry `tools/postures.py`, and three tests fail if a
-consumer falls behind: `tests/test_postures.py` (the operator dashboard, the judge-pack checklist,
+consumer falls behind: `tests/test_postures.py` (the operator dashboard, the audit-pack checklist,
 the config template), `tests/test_ledger_cli.py` (the named profiles), and
 `tests/test_gate_parity.py` (pre-commit vs CI run the same gate).
 

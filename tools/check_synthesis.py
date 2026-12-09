@@ -6,7 +6,7 @@
 # Layer-1 (fidelity) confidence,
 # in exactly the zone the integrity framework marks "judged, not guaranteed".
 #
-# This gate scans the synthesis surface (baseline_comparison, inquiry, calibration notes) for
+# This gate scans the synthesis surface (inquiry, finding, assessment notes) for
 # a tight watchlist of significance/superiority/novelty/certainty/completeness tokens, and
 # flags any such sentence that carries NO evidence anchor (a `key:slug` claim address, a
 # [[wikilink]], a `code/tool` ref, a markdown link, or an explicit hedge). It forces every
@@ -20,7 +20,7 @@
 #
 # Scope/pristine invariant: posture `synthesis_claims: off|warn|required` (default off — opt-in,
 # NOT in the strict set). No synthesis files / no flagged claims → passes every mode.
-# INPUTS : content/baseline_comparison.md, content/inquiry.md, content/assessments/*.md;
+# INPUTS : content/inquiry.md, content/finding.md, content/assessments/*.md;
 #          synthesis_claims: in ledger.config.md.
 # OUTPUTS: [INFO]/[WARNING]/[ERROR]; exit 0 = ok or off/warn; 1 = unanchored claim under required.
 # Run    : python3 tools/check_synthesis.py
@@ -39,7 +39,7 @@ CONTENT = REPO_ROOT / "content"
 # The synthesis surface: where the author writes ABOUT the claims (not the ledgers themselves).
 def synthesis_files(content: Path) -> list[Path]:
     files: list[Path] = []
-    for name in ("baseline_comparison.md", "inquiry.md", "finding.md"):
+    for name in ("inquiry.md", "finding.md"):
         p = content / name
         if p.is_file():
             files.append(p)

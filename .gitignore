@@ -8,6 +8,8 @@
 /CURRENT_STATE.md
 /FAILURE_MODES.md
 /LEDGER_MAP.md
+/TRACKED_DOCS.md
+/WORK_RECORD.md
 
 # Raw downloaded sources — copyright; the corpus is never committed (a fresh clone
 # rebuilds it via the fetch ladder). Only the verified_claims/ ledgers travel.
@@ -33,25 +35,13 @@ build/
 
 # Quartz / Node build artefacts
 node_modules/
-/site/public/
 
 # Obsidian per-folder config
 .obsidian/
 
 # OS cruft
 .DS_Store
-/flf/*
 
 # Local scratch / working dir — generated artefacts, never committed
 .tmp_scratch/
 
-# Author working-copy review notes — kept in the vault, never shipped to a clone
-/docs/LEDGER_AGNOSTIC_REVIEW_*.md
-
-# Author working-copy of the 0.2 roadmap — the tracked copy is
-# docs/roadmap/researcher-workflow.md; this scratch original is never committed.
-/LEDGER_0_2_REDESIGN_ROADMAP.md
-/LEDGER_SUBMISSION_RELEASE_IMPLEMENTATION.md
-
-# Generated judge dashboards inside cases (regenerate via `ledger dashboard`)
-cases/**/*_dashboard.html

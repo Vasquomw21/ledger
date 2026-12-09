@@ -13,12 +13,12 @@ import argparse
 import sys
 from pathlib import Path
 
-from check_citations import claim_mode, numeric_mode, parse_config
+from check_citations import numeric_mode, parse_config
 from check_manifest import provenance_mode, read_frontmatter
 from check_structure import parse_inquiry_qids, structure_mode
 from check_assessment import (ASSESSED_EDGE_TYPES, assessment_mode,
                               edge_assessment_mode, edge_assessment_problems,
-                              load_records, valid_edge_coverage)
+                              load_records, valid_edge_coverage, valid_link_targets)
 from check_coverage import coverage_mode
 from check_attestation import attestation_mode
 from check_selection import selection_mode, parse_register
@@ -48,9 +48,7 @@ def _blocking(mode: str, block_value: str = "required") -> str:
 
 def _count_ledgers(claims_dir: Path) -> tuple[int, int]:
     """(ledgers, stamped) — a ledger is stamped if it carries a body_sha256."""
-    if not claims_dir.is_dir():
-        return 0, 0
-    ledgers = [p for p in claims_dir.glob("*.md") if p.stem != "TEMPLATE"]
+    ledgers = cg.ledger_paths(claims_dir)
     stamped = sum(1 for p in ledgers if read_frontmatter(p).get("body_sha256"))
     return len(ledgers), stamped
 
@@ -78,11 +76,7 @@ def build_report(repo_root: Path) -> list[str]:
         claims_dir, record_ids, valid_edge_coverage(assess_dir / "_records", claims_dir)))
     faithfulness_records = sum(1 for r in records if r.get("kind") == "faithfulness")
     faithfulness_passes = sum(1 for r in records if r.get("kind") == "faithfulness-pass")
-    disputed_records = {
-        str(d).lower()
-        for r in records
-        for d in (r.get("disputes") or [])
-    }
+    disputed_records = valid_link_targets(assess_dir / "_records", claims_dir, "faithfulness")
     calib = sum(1 for p in assess_dir.glob("*.md")
                 if "calibrated_confidence" in read_frontmatter(p)) \
         if assess_dir.is_dir() else 0
@@ -95,9 +89,9 @@ def build_report(repo_root: Path) -> list[str]:
 
     # Each posture key -> the callable that reads its current mode from config. The key
     # set + block-value come from the canonical registry (tools/postures.py), so the
-    # dashboard can't drift out of sync with the config template or the judge pack.
+    # dashboard can't drift out of sync with the config template or the audit pack.
     readers = {
-        "claim_ids": claim_mode, "numeric_citations": numeric_mode,
+        "numeric_citations": numeric_mode,
         "provenance": provenance_mode, "structure_layer": structure_mode,
         "assessment_layer": assessment_mode, "graph_coverage": coverage_mode,
         "edge_assessments": edge_assessment_mode, "selection_audit": selection_mode,
@@ -113,7 +107,7 @@ def build_report(repo_root: Path) -> list[str]:
     out.append(f"  project state : {state}")
     out.append(f"  strict mode   : {'strict (configured)' if strict else 'lenient'}")
     if state == "configured":
-        out.append("  note          : configured ⟹ strict — the five strict "
+        out.append("  note          : configured ⟹ strict — the four strict "
                     "postures must be 'required'/'block' or every gate fails.")
     out.append("  postures:")
     width = max(len(k) for k, _v, _b in postures)

@@ -54,7 +54,7 @@ def test_quoting_a_hedged_baseline_line_is_not_flagged(tmp_path):
 
 # The gate must still bite where the author makes the claim in their own voice.
 def test_authors_own_certainty_claim_is_still_flagged(tmp_path):
-    hits = _flag(tmp_path, "This proves the lab-leak hypothesis is dead.\n")
+    hits = _flag(tmp_path, "This proves the runoff hypothesis is dead.\n")
     assert [c for _, c, _ in hits] == ["certainty"]
 
 

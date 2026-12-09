@@ -50,7 +50,7 @@ Claude Code equivalent); the rest you edit directly.
 | ★ `project_name` | short slug for the subject |
 | `project_root` | absolute path on disk |
 | ★ `deliverable` | what you are writing (thesis chapter, white paper, report…) |
-| ★ `source_of_truth` | where the prose finally lives |
+| ★ `source_of_truth` | where the prose finally lives; the citation gate reads Markdown only, so under `docx+python` the cited prose is written in `.md` and the build renders it |
 | ★ `the_reader` | who you are writing for — the skin rules turn on this |
 | ★ `source_types` | what counts as a primary source here |
 | ★ `unpaywall_email` | used by one rung of the download ladder (optional) |
@@ -82,8 +82,8 @@ of four states:
 | `broken` | what you declare contradicts what the files show. Blocks until they agree |
 
 **A configured project is strict by definition.** `ledger_doctor` runs at every gate and hard-fails
-a `configured` project that has not adopted all five strict postures (`claim_ids: required`,
-`numeric_citations: block`, `provenance: required`, `structure_layer: required`,
+a `configured` project that has not adopted all four strict postures
+(`numeric_citations: block`, `provenance: required`, `structure_layer: required`,
 `assessment_layer: required`). To run softer, a project must stay pristine or drafted — the point is
 that "configured but lax" cannot exist quietly.
 
@@ -105,9 +105,26 @@ A config written before `skin_state` existed simply omits it; a written-looking 
 gated_paths:         content/concept_notes/, content/literature_reviews/, content/inquiry.md
 ```
 
-Directories or individual files. A path matches by prefix, so naming a directory covers
-everything under it, and naming one file gates exactly that file — useful when authored prose
-sits beside prose you do not gate.
+Directories or individual files, relative to the project root (the folder holding
+`ledger.config.md`, even when that file is a link). Write each entry as a plain path from the
+project root, passing through no link: a leading `./` is allowed, a `.` or `..` part or a
+leading `/` is not. Case is ignored, so `drafts/` also gates `Drafts/`. An entry spelt any
+other way, passing through a link or naming `verified_claims/` gates nothing, and the commit,
+CI and `ledger check` scans then fail in any project state. They fail too on an entry that does
+not exist, except `content/finding.md` and `content/assessments/` before they are written, and
+on a gated folder they cannot read. A value naming no entry, such as `,`, is read as the
+default list and fails the same scans; write `none` to gate nothing. Only a whole value in
+angle brackets, as the template ships it, counts as unfilled. A file's own path is read where it really
+points, links and `..` resolved. Only Markdown files (`.md`,
+any case, judged on the file a link points to) are prose: Ledger checks the publication's text,
+not code, so a citation in a build script, a `.qmd` or a `.markdown` file is not read. A file is gated when its real location
+lies inside the project and its path there begins with an entry's, compared whole folder name by
+whole folder name (case ignored). So naming a directory covers everything under it, `content/notes/` does not cover
+`content/notes-old/` or `x/content/notes/`, and an entry naming a `.md` file gates exactly that
+file, which is useful when authored prose sits beside prose you do not gate. A ledger under
+`verified_claims/` is never gated prose. The commit-time scan reads every gated entry, wherever it
+sits in the project. Pages draw citations only from gated files: a token in any other file is
+shown as written.
 
 A `configured` project whose `gated_paths` matches **none** of its authored prose is blocked: a gate
 that reads nothing reports success having checked nothing, which is the failure this whole system
@@ -122,20 +139,29 @@ gated_paths:         none
 
 Silence is the bug; a declaration is not.
 
-## `citation_aliases` — cite the author, not the filename
+## Citations — `[@key:slug]`
+
+Gated prose cites a claim by its address: `[@okonkwo_2020:yield-gap]` names exactly
+`literature/verified_claims/okonkwo_2020.md` and the claim in it declaring `**ID:** yield-gap`. No
+posture governs this; a token that names no ledger, or no declared claim carrying a quotation the
+quote check can assert, fails. Every token in a gated file is checked, in code and comments too;
+write `\[@key:slug]` to show one without citing. The grammar is in `spec/INTERCHANGE.md` §1.1.
+
+An author–year citation is not an address, and the gate does not check it. One that names a claim,
+`(Okonkwo 2020 #yield-gap)`, fails with the token to write instead, wherever it stands in the file,
+code and comments included; anything of that shape fails, so a label such as `(Build 2020 #draft)`
+does too, and must be reworded. A bare `(Okonkwo 2020)` is reported as unchecked, from prose only.
+
+## `citation_aliases` — converting author–year citations
 
 ```
-citation_aliases:    drouin-chartier_2020 -> drouin_2020
+citation_aliases:    okonkwo-adeyemi_2020 -> okonkwo_2020
 ```
 
-A cite resolves to a ledger by filename convention (`<author>_<year>`), and punctuation is handled
-already (`la-602` finds `la602_1946.md`). What it cannot bridge is a key that *abbreviates* the
-surname: cite `Drouin-Chartier et al. (2020)` against a ledger keyed `drouin_2020` and the resolver
-misses.
-
-The cheap fix — clipping the surname in your prose — lets an internal filename dictate your
-bibliography. An alias fixes it the right way round: the ledger key stays canonical (it is what
-graph edges and sealed assessment records address), and the prose names the author accurately.
+Tokens never read aliases: a token names its ledger by exact key. An alias only helps the
+conversion message find the ledger for an author–year citation whose surname the key abbreviates
+(`Okonkwo-Adeyemi et al. (2020)` against a ledger keyed `okonkwo_2020`), so the suggested token is
+right.
 
 Aliases must resolve one way only. Shadowing a real ledger, aliasing the same key twice, or pointing
 at a ledger that does not exist all block. An alias points at a real ledger, never at another alias,
@@ -146,13 +172,14 @@ so chains cannot form.
 Each gate reads one key. The kit's defaults are **not uniformly off**: six default to
 `optional`/`warn`, so an absent key does not mean an inactive gate.
 
-### The five strict postures
+### The four strict postures
 
-Required of any `configured` project.
+Required of any `configured` project. `claim_ids` is retired: every citation token names a declared
+claim, so there is nothing left for it to loosen, and `ledger_doctor` warns while a config still
+declares it.
 
 | key | values | what it governs |
 | --- | --- | --- |
-| `claim_ids` | `off` · `optional` · `required` | must a cite name the *claim* it rests on (`Smith 2020 #slug`), not just the paper? Under `required`, bare ordinals (`#c1`) are rejected — they silently re-point when claims are reordered |
 | `numeric_citations` | `ignore` · `warn` · `block` | numeric/superscript styles (`[42]`, `method.⁵⁴`) cannot be mapped to a ledger without a references map, so they are detected, not resolved |
 | `provenance` | `off` · `warn` · `required` | must each ledger carry its source identity (`file`, `source_version`, `retrieved`, and a `doi`/`pmcid`/`url`) alongside its stamp? |
 | `structure_layer` | `off` · `optional` · `required` | must every claim-graph edge resolve cross-ledger and carry a resolvable `(grounded by #slug)`? |
@@ -164,7 +191,7 @@ Default off or warn. Turn them on as a project earns them.
 
 | key | values | what it adds |
 | --- | --- | --- |
-| `graph_coverage` | `off` · `warn` · `required` | every claim cited with a `#ref` must have a role in the argument graph |
+| `graph_coverage` | `off` · `warn` · `required` | every claim a citation token names must have a role in the argument graph |
 | `edge_assessments` | `off` · `warn` · `required` | supports/rebuts edges must carry a judgement |
 | `selection_audit` | `off` · `warn` · `required` | every stamped ledger registered in `content/source_register.md` with a discovery trail, and every declared position covered or named as a gap |
 | `source_flow` | `off` · `warn` · `required` | a PRISMA-like route into the corpus per ledger, in `content/source_flow.md` |
@@ -181,8 +208,8 @@ block; you paste it in. Nothing is auto-applied — a config edit is yours to ma
 | profile | for |
 | --- | --- |
 | `pristine` | the untouched starter kit — lax by design, nothing to prove yet |
-| `strict-local` | a configured subject: all five strict postures bite locally |
-| `submission` | everything on — a reviewed, shareable artefact |
+| `strict-local` | a configured subject: all four strict postures bite locally |
+| `release` | every gate required, attestation advisory (`warn`) — a project shared with others |
 
 ## Reading your config back
 
@@ -191,7 +218,7 @@ ledger config effective [DIR]
 ```
 
 Prints the declared `project_state`, the derived health (`pristine` / `configured` / `broken`),
-whether the gates run strict or lenient, and — for each of the 13 postures — the value it resolves
+whether the gates run strict or lenient, and — for each of the 12 postures — the value it resolves
 to and whether that came from your config or the kernel default. The six postures that default to
 `optional`/`warn` are why this matters: an absent key is not an inactive gate, and the report names
 which is which.
@@ -232,11 +259,11 @@ other than it looks:
 
 - **a duplicated key** — readers keep the last occurrence, so editing one occurrence writes into an
   ambiguity;
-- **a line that is neither a comment nor a `key: value` declaration** — `claim_ids required`, with
+- **a line that is neither a comment nor a `key: value` declaration** — `provenance required`, with
   the colon dropped, is skipped by every reader, so the posture silently falls to its kernel default
   while the line still reads as a declaration.
 
-Indented declarations are fine: every reader strips before parsing, so `  claim_ids: required` is
+Indented declarations are fine: every reader strips before parsing, so `  provenance: required` is
 read normally. Validation runs before anything is written, so a rejected change never reaches the
 disk and there is no partial write to undo.
 

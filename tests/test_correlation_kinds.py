@@ -13,7 +13,7 @@ FRONT = "---\nauthored_by: T. Author\nlast_updated: 20260716\nstatus: active\n--
 def _ledger(claims_dir, key, slug, quote, *, extra=()):
     claims_dir.mkdir(parents=True, exist_ok=True)
     lines = ["---", 'paper: "X"', "---", "", "## Claim 1: summary", "",
-             f'> "{quote}"', "", f"**ID:** {slug}", "**Location:** Section 1", *extra, ""]
+             f'> "{quote} in the sampled waters"', "", f"**ID:** {slug}", "**Location:** Section 1", *extra, ""]
     (claims_dir / f"{key}.md").write_text("\n".join(lines), encoding="utf-8")
 
 

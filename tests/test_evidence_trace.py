@@ -1,9 +1,9 @@
-# The judge's route: the pack renders the trace a finding's sealed references open.
+# The reader's route: the pack renders the trace a finding's sealed references open.
 # The load-bearing rule is that it renders ONLY what the resolver resolved — an address
 # the gate would reject must not be able to reach the page.
 import assess_record as ar
-import build_judge_pack as bjp
-import judge_dashboard as jd
+import build_audit_pack as bjp
+import dashboard as jd
 
 FINDING = """# Finding — a case
 
@@ -24,7 +24,7 @@ def _project(tmp_path, finding=FINDING, *, gated=True):
     claims.mkdir(parents=True)
     (claims / "a_2020.md").write_text("\n".join([
         "---", 'paper: "A et al. (2020)"', "---", "",
-        "## Claim 1: premise", "", '> "the grounding quote"', "",
+        "## Claim 1: premise", "", '> "the grounding quote from the abstract"', "",
         "**ID:** p", "**Location:** Abstract",
         "**Supports:** b_2021:c (grounded by #p) [rec: a-supports-c]", "",
     ]), encoding="utf-8")
@@ -41,12 +41,12 @@ def _project(tmp_path, finding=FINDING, *, gated=True):
         (content / "finding.md").write_text(finding, encoding="utf-8")
 
     def record(**kw):
-        rec = ar.build_record(claims_dir=claims, **kw)
+        rec = ar.build_record(claims_dir=claims, assess_dir=assess, **kw)
         ar.write_record(rec, assess_dir=assess)
         return rec
 
     record(kind="edge", rec_id="a-supports-c", subject="b_2021:c",
-           grounding=["a_2020:p"], span="", assessed_date="20260101")
+           grounding=["a_2020:p"], span="", assessed_date="20260101", relation="supports")
     record(kind="faithfulness", rec_id="a-faith", subject="b_2021:c",
            grounding=["a_2020:p"], span="the grounding quote",
            assessed_date="20260101", disputes=["a-supports-c"])
@@ -75,7 +75,7 @@ def test_an_incoming_edge_carries_its_grounding_quote_and_dispute(tmp_path):
     assert len(incoming) == 1
     edge = incoming[0]
     assert edge["source"] == "a_2020:p" and edge["type"] == "supports"
-    assert edge["grounding_quote"] == "the grounding quote"
+    assert edge["grounding_quote"] == "the grounding quote from the abstract"
     assert [r["id"] for r in edge["contested_by"]] == ["a-faith"]
     assert edge["contested_by"][0]["span"] == "the grounding quote"
 
@@ -269,10 +269,10 @@ def test_an_unresolvable_reference_cannot_reach_the_page(tmp_path):
     # Validation precedes presentation: the gate rejects this address, so the renderer
     # must have no way to draw a trace from it. The records still ship their own trace;
     # the rejected address appears nowhere.
-    root = _project(tmp_path, "# Finding\n\nLead.\n\n## D\n[rec: banal-bat-relative]\n")
+    root = _project(tmp_path, "# Finding\n\nLead.\n\n## D\n[rec: unseen-upstream-source]\n")
     bjp.build_pack(root, tmp_path / "pack")
     index = (tmp_path / "pack" / "index.html").read_text(encoding="utf-8")
-    assert "banal-bat-relative" not in index
+    assert "unseen-upstream-source" not in index
     trace_path = tmp_path / "pack" / "trace.html"
     assert trace_path.is_file()
-    assert "banal-bat-relative" not in trace_path.read_text(encoding="utf-8")
+    assert "unseen-upstream-source" not in trace_path.read_text(encoding="utf-8")

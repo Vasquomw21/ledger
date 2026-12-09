@@ -11,7 +11,8 @@ The artefacts:
 
 | Artefact | Where | Schema | What it is |
 |---|---|---|---|
-| **Claim ledger** | `literature/verified_claims/<key>.md` | (Markdown grammar, §1–§2 below) | one source's quotes, each with a stable claim id; the atom |
+| **Claim ledger** | `literature/verified_claims/<key>.md` | (Markdown grammar, §1–§2 below) | one source's claims, each with a stable id and its quotations; the claim is the unit a citation names |
+| **Citation token** | authored Markdown prose | (grammar, §1.1) | a pointer from a sentence to one claim |
 | **Claim-graph edge** | in-band lines in a ledger | (grammar, §3) | a typed, grounded claim-to-claim relationship |
 | **Assessment record** | `content/assessments/_records/<id>.assess.json` | `schemas/assessment_record.schema.json` | a sealed, quote-grounded judgement |
 | **Run-record** | `literature/verified_claims/_runs/<key>.run.json` | `schemas/run_record.schema.json` | an auditable verification attestation |
@@ -27,13 +28,50 @@ record-writer's schema independently.
 
 Every claim has a **global address** `<ledger_key>:<slug>`:
 
-- `ledger_key` is the ledger's filename stem (`andersen_2020` for `andersen_2020.md`).
+- `ledger_key` is the ledger's filename stem (`okafor_2018` for `okafor_2018.md`).
 - `slug` is the claim's stable `**ID:**` value, or its ordinal `cN` (1-based, by header order).
 - A **bare** `slug` (no `key:`) means "this ledger" — it resolves within the ledger it is written in.
 
 Addresses are lower-cased for matching. Resolution succeeds only when the ledger file is present
 **and** the slug names a real claim in it; a renamed ledger dangles rather than silently
 re-resolving (exact-stem matching).
+
+### 1.1 Citation token — `[@key:slug]`
+
+Authored prose cites a claim by its address in brackets: `[@sandve_2013:prefer-programs]`.
+
+- `key` and `slug` use the edge grammar's characters (§3): letters, digits, `_` and `-`. They are
+  matched lower-cased. The key names exactly `literature/verified_claims/<key>.md`; the slug must
+  be a declared `**ID:**` of one claim in it — a positional `cN` names no claim unless a claim
+  declares it — and that claim must carry a quotation with an ellipsis-separated span of at least
+  25 normalised letters and digits, the shortest the quote check asserts (§2).
+- One token names one claim. Several claims are cited by adjacent tokens:
+  `[@okafor_2018:fast][@mwangi_2021:slow]`. There is no prefix, locator or narrative form.
+- Every token in a gated document is checked, wherever it stands: a checker reads no Markdown
+  to find them, so no difference in how two parsers read code or comments can leave a citation
+  unchecked. `\[@` writes a literal opener and is never a token; a token-shaped example is
+  written that way.
+- **Prose** decides only what a reader sees. Not prose: fenced and inline code, HTML comments,
+  YAML frontmatter, link destinations and bare URLs. Prose includes blockquotes, footnote text,
+  list items and link labels. A renderer draws only prose tokens in gated documents as
+  citations; a token in an ungated document was never checked and is shown as written, and
+  free text is never turned into a link to a ledger or claim.
+- In prose, `[@` is reserved: an opener that does not complete a token on its line is malformed.
+  An unclosed HTML comment is an error, since it hides the rest of the document from a reader.
+- A renderer shows the ledger's `paper:` value (e.g. `Sandve et al. (2013)`) linked to the claim;
+  the label never resolves the token, and a token that resolves to no claim is shown as broken.
+
+Conformance vectors (tested by `tests/test_citation_tokens.py`):
+
+| Text | Checked | Drawn as citation | Malformed |
+|---|---|---|---|
+| `as shown [@a_2020:x].` | `a_2020:x` | `a_2020:x` | — |
+| `[@a_2020:x][@b_2021:y]` | `a_2020:x`, `b_2021:y` | both | — |
+| `` `[@a_2020:x]` `` · `<!-- [@a_2020:x] -->` | `a_2020:x` | — | — |
+| `\[@a_2020:x]` | — | — | — |
+| `> a note [@a_2020:x]` | `a_2020:x` | `a_2020:x` | — |
+| `me@example.org` · `@alice` · `[^1]` · `[[note]]` · `#results` | — | — | — |
+| `[@a_2020 x]` · `[@a_2020:x` · `[@a_2020:x; @b_2021:y]` | — | — | yes |
 
 ## 2. Claim ledger (Markdown)
 
@@ -50,10 +88,29 @@ A ledger is a Markdown file whose claims are `## Claim` blocks. The minimum a co
 
 - A blockquote line whose text opens with a double quote is a **quote line**; the quote is the
   text from that mark to the last double quote on the line, or to the end of the line when there is
-  no closing mark. Any other blockquote line is an editorial note, including one that quotes a
+  no closing mark, with HTML entities decoded (`&amp;` reads as `&`). Frontmatter (a block opened by
+  `---` on the first line and closed by the next `---`) is metadata and never holds a claim or a
+  quote. Any other blockquote line is an editorial note, including one that quotes a
   phrase mid-line. The quote check (`verify_quotes.py`) checks each quote against the source under
   the rules in [`docs/integrity_framework.md`](../docs/integrity_framework.md#how-the-quote-check-matches):
-  case, spacing and punctuation are ignored; numbers must match exactly.
+  case, spacing and punctuation are ignored, except beside a number. A quote span that holds a
+  numeral is checked in the extract's own text: its numbers must be whole and equal to the
+  source's; the marks from a fixed set (signs, comparators, `%`, `‰`, `‱`, `/`, `×`, `÷`, `·`,
+  `^`) between each number and its neighbouring letters or digits must agree, other punctuation
+  there being ignored, with the two edge exceptions that document lists (a spaced dash after an operand, read as
+  prose only after the span's last number, and
+  an `=` before a span that starts at its value); and a number at either end must not be carried
+  on in the source, on the same line, by a joining mark and a further number, checked at the start
+  only when no compared mark comes before the span's first number. `--stamp` records these rules as
+  `verifier_version` 4.
+- A ledger carries no code example and no raw HTML: no fence (backticks or tildes) at any depth,
+  inside a list or blockquote included, and no HTML tag at the start of a line, except a top-level
+  `<!-- … -->` comment, whose contents are never read. The quote check fails such a ledger, and a
+  citation into it fails. Show the grammar in documentation, not in a ledger. A line Markdown
+  renders as code is never a quote line.
+- An `**ID:**` is unique within its ledger; one declared by two claims names neither.
+- A claim's explicit `**ID:**` names it ahead of any position: if Claim 2 declares `**ID:** c1`,
+  `#c1` addresses Claim 2.
 - `**ID:**` gives the stable slug. A claim with no `**ID:**` is addressable only by ordinal `cN`.
 - Frontmatter carries the provenance stamp (source/extract/body sha256, verdict, locator) — see the
   run-record schema for the same fields in JSON.
@@ -88,19 +145,33 @@ An edge is a single in-band line authored **under the grounding claim**, of the 
 - **`<target-address>`** is a `key:slug` (or bare slug) address (§1).
 - **`(grounded by #<grounding-slug>)`** names the claim in *this* ledger whose quote asserts the
   relationship — the edge's source endpoint. A missing grounding clause is surfaced (`null`), not
-  dropped, so a gate can flag it.
+  dropped, so a gate can flag it. The grounding claim must carry a quotation; one that holds only
+  notes grounds nothing. The same rule binds an assessment record's groundings.
+- Two edges are compared by the claims their addresses resolve to, not by how they are written:
+  `#a` and `#c1` naming one claim are one endpoint, so a `supports` and a `rebuts` between the
+  same two claims contradict whatever the spelling.
 - **`[rec: <record-id>]`** (optional) links the edge to an assessment record judging it apt.
 
-The edge source endpoint in the graph export is `<from_ledger>:<grounding-slug>`.
+The edge endpoints in the graph export are canonical: `<key>:<name>`, where name is the claim's first
+**ID:** (else `cN`), whatever spelling the edge used; `grounding` keeps the slug as written.
 
 ## 4. Assessment record (JSON) — `schemas/assessment_record.schema.json`
 
 A sealed judgement about a claim. Key invariants a consumer should honour:
 
-- `record_sha256` is the sha256 over **all other fields**, serialised as canonical JSON (sorted
-  keys, UTF-8, no `record_sha256` key). It is the self-seal: recompute it to detect a hand-edit.
+- `record_sha256` is the sha256 over **all other fields** (no `record_sha256` key), serialised
+  with sorted keys, the separators `", "` and `": "`, non-ASCII characters written as themselves
+  rather than `\u` escapes, and the result encoded as UTF-8 — Python's
+  `json.dumps(fields, sort_keys=True, ensure_ascii=False)`. Compact separators give a different
+  digest. It is the self-seal: recompute it to detect a hand-edit.
 - `body_sha256` is the sha256 of the **subject** claim's current body; a mismatch means the
-  assessed claim was edited after the judgement (stale → re-seal).
+  assessed claim was edited after the judgement (stale → re-seal). `grounding_sha256` does the
+  same for each grounding claim, in `grounding` order (`assess_version` 2; an earlier record binds
+  less and is rejected until resealed).
+- An `edge` record names the `relation` it judged (`supports` or `rebuts`). It covers an edge only
+  when its subject, `grounding[0]` and relation match the edge's target, grounding and type, each
+  address compared by the claim it resolves to, so a respelt edge keeps its record and an edge
+  turned from support to rebuttal loses it.
 - `kind` is one of the schema enum values. `faithfulness` is the adversarial-faithfulness contest:
   its `span` must be a verbatim substring of its grounding quote, and its `disputes` must be
   non-empty (it contests a record on the **same subject** — typically an `edge` aptness record).
@@ -109,6 +180,14 @@ A sealed judgement about a claim. Key invariants a consumer should honour:
 - `disputes` makes competing judgements first-class: each entry is a record id assessing the same
   subject. This is how disagreement is recorded rather than resolved.
 - `reviews` links a positive review to the edge record it reviewed.
+- A `disputes` or `reviews` link is valid only when both records judge the same subject from the
+  same first grounding claim (compared as resolved claims) and `linked_sha256` holds the linked
+  record's current `record_sha256`. Resealing a judged record therefore leaves every link to it
+  invalid until the linking record is resealed too. A record with any invalid link counts for
+  none of its links in a view. A `faithfulness` record's `span` must be non-empty.
+- Fields, markers and declarations (`**Correlated-with:**`, `[rec:]`, `**Status:**`) are read
+  only from lines Markdown renders as text: never from frontmatter, code or an HTML comment,
+  and never from a quotation, whose words are the source's.
 
 Example: `examples/assessment_record.example.json`.
 
@@ -131,12 +210,12 @@ Each `double_count` entry is a typed object:
 
 ```json
 {
-  "a": "chen_2021",
-  "b": "sun_2021",
-  "target": "zhao_2022:harmful-mortality",
+  "a": "ng_2021",
+  "b": "patel_2021",
+  "target": "ruiz_2022:flood-risk",
   "kind": "exact-cohort-reuse",
-  "basis": "both analyse the WHI cohort — not independent evidence",
-  "sealed_record": "whi-double-count"
+  "basis": "both analyse the Delta Survey cohort — not independent evidence",
+  "sealed_record": "delta-double-count"
 }
 ```
 
@@ -150,7 +229,7 @@ Each `double_count` entry is a typed object:
 - **`sealed_record`** — the id of a `kind: correlated-with` assessment record whose grounding names
   both members of the pair (**sealed**); `null` means the dependence is **declared-only**.
 
-Example: `examples/graph.example.json` (the eggs / dietary-cholesterol case).
+Example: `examples/graph.example.json` (built by `build_graph.py` from a three-ledger synthetic project).
 
 ### The author-declared correlation-kinds surface — `content/correlation_kinds.md`
 

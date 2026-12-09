@@ -1,7 +1,7 @@
 # === SCRIPT: Claim-graph resolver — the shared cross-ledger addressing core ===
 # Purpose: the keystone the structure + assessment layers stand on. A claim is
 #          addressed globally as <ledger_key>:<slug> (e.g.
-#          andersen_2020:fcs-not-expected), composing the two primitives that
+#          okafor_2018:gauge-drift), composing the two primitives that
 #          already exist — the ledger file stem and the claim's **ID:** slug. A
 #          bare <slug> means "this ledger". This module owns ONE definition of:
 #            - the small edge taxonomy (EDGE_LABELS) the graph is built from;
@@ -13,7 +13,7 @@
 #          a claim address means (the "verify_quotes owns the stamp schema" pattern).
 # INPUTS : literature/verified_claims/<key>.md ledgers (committed); their
 #          `## Claim N` headers + `**ID:**` slugs supply the resolvable claim ids
-#          (via check_citations.ledger_claim_id_sets).
+#          (via ledger_md.claim_id_sets).
 # OUTPUTS: as a library, dataclasses (Address / Edge / Resolution). As a CLI, a
 #          resolution report over every in-band edge: stdout [INFO]; stderr
 #          [WARNING] for an unresolved endpoint/grounding. Exit 0 = all resolve
@@ -30,12 +30,12 @@ from typing import Iterator
 
 # tools/ is on sys.path[0] when run as a script (and conftest adds it for tests),
 # so the sibling kernel checker is importable without a package layout.
-from check_citations import ledger_claim_id_sets
-from ledger_md import claim_blocks
+from ledger_md import carries_assertable_quotation, claim_blocks, resolve_claim
+from ledger_md import claim_id_sets as ledger_claim_id_sets
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "literature"))
-from verify_quotes import quote_text  # noqa: E402
+from verify_quotes import ledger_path, ledger_paths, markup_problems, quote_text  # noqa: E402
 CLAIMS_DIR = REPO_ROOT / "literature" / "verified_claims"
 
 # The taxonomy is deliberately small — taxonomy bloat is both a generalisability
@@ -54,7 +54,7 @@ EDGE_LABELS: dict[str, str] = {
 }
 
 # An edge line, e.g.:
-#   **Rebuts:** segreto_2021:fcs-implies-engineering (grounded by #not-from-known-backbone)
+#   **Rebuts:** mwangi_2021:levels-rising (grounded by #tidal-phase)
 # The target is a key:slug address (or a bare slug = this ledger); the
 # `(grounded by #<slug>)` clause is mandatory in a valid ledger but OPTIONAL in
 # the parse, so a missing/malformed grounding surfaces as grounding=None for a
@@ -109,12 +109,17 @@ class Edge:
 @dataclass(frozen=True)
 class Resolution:
     """The outcome of resolving an Address against the corpus. exists is True only
-    when the ledger file is present AND the slug names a real claim in it."""
+    when the ledger file is present AND the slug names exactly one claim in it;
+    `canonical` is then `key:name`, the same for every spelling of that claim (name =
+    its first **ID:** that names it, else `cN`), and `quoted` whether the claim
+    carries a quotation the quote check reads."""
     address: Address
     key: str
     ledger_path: Path | None
     exists: bool
     reason: str
+    canonical: str = ""
+    quoted: bool = False
 
 
 def parse_address(text: str) -> Address:
@@ -160,11 +165,7 @@ def parse_ledger_edges(ledger_path: Path) -> list[Edge]:
 
 def iter_edges(claims_dir: Path) -> Iterator[Edge]:
     """Every edge across the corpus (TEMPLATE skipped)."""
-    if not claims_dir.is_dir():
-        return
-    for ledger in sorted(claims_dir.glob("*.md")):
-        if ledger.stem == "TEMPLATE":
-            continue
+    for ledger in ledger_paths(claims_dir):
         yield from parse_ledger_edges(ledger)
 
 
@@ -178,51 +179,45 @@ def claim_body(ledger_path: Path, slug: str) -> str | None:
     Binding an assessment's body_sha256 to THIS (not the whole ledger) means an
     edit to an unrelated claim does not stale the judgement; an edit to the
     assessed claim does. Block = from its `## Claim` header to the next one (or EOF)."""
-    slug = slug.lower()
-    for block in claim_blocks(ledger_path):
-        slugs = {m.group(1).lower() for m in block.fields(_ID_LINE_RE)}
-        if slug == f"c{block.ordinal}" or slug in slugs:
-            return block.text
-    return None
+    block = resolve_claim(ledger_path, slug, _ID_LINE_RE)
+    return block.text if block is not None else None
 
 
 def claim_aliases(ledger_path: Path, slug: str) -> set[str]:
     """Every address of the ONE claim that `slug` names: its `cN` ordinal plus any
     `**ID:**` slugs in the same block ({} if none matches). Lets a consumer treat a
     `#c1` ordinal cite and the claim's slug as the same node (coverage)."""
-    slug = slug.lower()
-    for block in claim_blocks(ledger_path):
-        ordinal = f"c{block.ordinal}"
-        slugs = {m.group(1).lower() for m in block.fields(_ID_LINE_RE)}
-        if slug == ordinal or slug in slugs:
-            return {ordinal} | slugs
-    return set()
+    block = resolve_claim(ledger_path, slug, _ID_LINE_RE)
+    if block is None:
+        return set()
+    names = {f"c{block.ordinal}"} | {m.group(1).lower() for m in block.fields(_ID_LINE_RE)}
+    # An ordinal another claim declares as its **ID:** names that claim, not this one.
+    return {n for n in names
+            if (other := resolve_claim(ledger_path, n, _ID_LINE_RE)) is not None
+            and other.ordinal == block.ordinal}
 
 
 def claim_quote(ledger_path: Path, slug: str) -> str:
     """The quote text of a claim — each `> "…"` line's quotation (see
     verify_quotes.quote_text), space-joined. "" if the claim or a quote is
-    absent. Used to pin a rhetorical-assessment span to a real quote."""
-    body = claim_body(ledger_path, slug)
-    if body is None:
+    absent, or if the ledger carries markup no reader can place (markup_problems).
+    Used to pin a rhetorical-assessment span to a real quote."""
+    if markup_problems(Path(ledger_path).read_text(encoding="utf-8").splitlines()):
         return ""
-    quotes: list[str] = []
-    for line in body.splitlines():
-        stripped = line.lstrip()
-        if not stripped.startswith(">"):
-            continue
-        quote = quote_text(stripped[1:])
-        if quote is not None:
-            quotes.append(quote)
+    block = resolve_claim(ledger_path, slug, _ID_LINE_RE)
+    if block is None:
+        return ""
+    quotes = [q for line in block.quote_lines if (q := quote_text(line[1:])) is not None]
     return " ".join(quotes)
 
 
 def ledger_for_key(claims_dir: Path, key: str) -> Path | None:
     """The ledger file for a key is its exact stem: verified_claims/<key>.md.
     Exact (not glob) so a global address is unambiguous; a renamed ledger surfaces
-    as a dangling reference rather than silently re-resolving to a near-match."""
-    candidate = claims_dir / f"{key.lower()}.md"
-    return candidate if candidate.is_file() else None
+    as a dangling reference rather than silently re-resolving to a near-match; the
+    shipped TEMPLATE and a case alias of a ledger's name are not ledgers
+    (verify_quotes.ledger_path)."""
+    return ledger_path(claims_dir, key.lower())
 
 
 def resolve(address: Address, originating_key: str, claims_dir: Path) -> Resolution:
@@ -233,11 +228,34 @@ def resolve(address: Address, originating_key: str, claims_dir: Path) -> Resolut
     ledger = ledger_for_key(claims_dir, key)
     if ledger is None:
         return Resolution(address, key, None, False, f"no ledger '{key}.md'")
-    ordinals, slugs = ledger_claim_id_sets(ledger)
-    if address.slug not in (ordinals | slugs):
-        return Resolution(address, key, ledger, False,
-                          f"no claim '{address.slug}' in {key}.md")
-    return Resolution(address, key, ledger, True, "")
+    block = resolve_claim(ledger, address.slug, _ID_LINE_RE)
+    if block is None:
+        ordinals, slugs = ledger_claim_id_sets(ledger)
+        why = (f"more than one claim in {key}.md declares '{address.slug}'"
+               if address.slug in (ordinals | slugs)
+               else f"no claim '{address.slug}' in {key}.md")
+        return Resolution(address, key, ledger, False, why)
+    return Resolution(address, key, ledger, True, "",
+                      canonical=f"{key}:{_preferred_name(ledger, block)}",
+                      quoted=bool(claim_quote(ledger, address.slug))
+                      and carries_assertable_quotation(block))
+
+
+def _preferred_name(ledger: Path, block) -> str:
+    """The claim's first declared **ID:** that resolves back to it, else its `cN`."""
+    names = [m.group(1).lower() for m in block.fields(_ID_LINE_RE)] + [f"c{block.ordinal}"]
+    for name in names:
+        other = resolve_claim(ledger, name, _ID_LINE_RE)
+        if other is not None and other.ordinal == block.ordinal:
+            return name
+    return f"c{block.ordinal}"
+
+
+def canonical(address: Address, originating_key: str, claims_dir: Path) -> str:
+    """The address every reader matches on: the resolved claim's canonical name, or
+    the written address (lower-cased) when it resolves to no single claim."""
+    res = resolve(address, originating_key, claims_dir)
+    return res.canonical if res.exists else address.render(originating_key).lower()
 
 
 def resolve_edge(edge: Edge, claims_dir: Path) -> tuple[Resolution, Resolution | None]:

@@ -66,15 +66,8 @@ def _parse_count(value: str) -> int | None:
 
 def _stamped_ledger_keys(claims_dir: Path) -> set[str]:
     """Keys of ledgers carrying a body_sha256 (the corpus floor this gate covers)."""
-    if not claims_dir.is_dir():
-        return set()
-    keys: set[str] = set()
-    for p in claims_dir.glob("*.md"):
-        if p.stem == "TEMPLATE":
-            continue
-        if read_frontmatter(p).get("body_sha256"):
-            keys.add(p.stem.lower())
-    return keys
+    return {p.stem for p in cg.ledger_paths(claims_dir)
+            if read_frontmatter(p).get("body_sha256")}
 
 
 def parse_flow(flow_path: Path) -> dict[str, list[dict] | dict[str, list[str]]]:

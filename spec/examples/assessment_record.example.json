@@ -1,17 +1,21 @@
 {
-  "assess_version": "1",
-  "assessed_date": "20260613",
+  "kind": "edge",
+  "id": "okafor-supports-levels-apt",
+  "subject": "mwangi_2021:levels-rising",
+  "grounding": [
+    "okafor_2018:gauge-drift"
+  ],
+  "span": "",
+  "disputes": [],
+  "reviews": [],
+  "assessed_date": "20261127",
   "assessor": "contributor@example.org",
   "assessor_tool": "assess_record.py",
-  "body_sha256": "f527298a70b8d300a827f100127f2c5edb5d1cb2d6b75f464c9bb61ee67db409",
-  "disputes": [],
-  "grounding": [
-    "zhong_2019:cholesterol-eggs-harmful"
+  "assess_version": "2",
+  "body_sha256": "f83740bbbeb920152a25e45c8bd75f7cd18369367733ab65d070e4d2b436f10e",
+  "grounding_sha256": [
+    "6c39237d8594f4d55208f145e67ccf528eeea4bbf1f04b5552585ab2ad2b6f37"
   ],
-  "id": "zhong-rebuts-drouin-apt",
-  "kind": "edge",
-  "record_sha256": "52ea6b6b8a6877f99ddfcccfe8c232e645c87a04961f119c36d696fe92450bf3",
-  "reviews": [],
-  "span": "",
-  "subject": "drouin_2020:no-association-overall"
+  "relation": "supports",
+  "record_sha256": "cbeacc7c24a6dbf51594bd28a1890f5cb0310ec65dc61286b950a9e6d2fdcc2d"
 }

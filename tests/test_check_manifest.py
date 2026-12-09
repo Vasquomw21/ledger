@@ -107,8 +107,9 @@ def test_body_mismatch_flagged(tmp_path):
 
 
 def test_old_verifier_version_flagged(tmp_path):
-    d = _write(tmp_path, verifier_version="1")
-    assert any("predates current" in p for p in cm.check_dir(d))
+    for n, old in enumerate(("1", "2", "3")):
+        d = _write(tmp_path / str(n), verifier_version=old)
+        assert any("predates current" in p for p in cm.check_dir(d))
 
 
 def test_template_skipped(tmp_path):
@@ -220,3 +221,25 @@ def test_run_record_required_end_to_end(tmp_path):
     assert _run(d, "warn") == 0         # warn never requires it
     _write_run(d)
     assert _run(d, "required") == 0     # now complete
+
+
+def test_run_record_must_mirror_every_stamp_field(tmp_path):
+    for n, (field, other) in enumerate((("source_sha256", "f" * 64), ("extract_sha256", "f" * 64),
+                                        ("verified_verdict", "fail"),
+                                        ("verified_date", "19990101"))):
+        d = _write(tmp_path / str(n))
+        _write_run(d, **{field: other})
+        assert any(f"run-record {field} != the stamp's" in p
+                   for p in cm.check_dir(d, require_run_record=True)), field
+
+
+def test_noncanonical_verifier_version_flagged(tmp_path):
+    d = _write(tmp_path, verifier_version="3.0")
+    assert any("not a whole number" in p for p in cm.check_dir(d))
+
+
+def test_a_stamp_binding_a_file_ledger_writes_is_flagged(tmp_path):
+    d = _write(tmp_path, file="literature/extracted/smith_2020.txt")
+    assert any("derives or writes" in p for p in cm.check_dir(d))
+    d = _write(tmp_path / "b", file="literature\\smith_2020.html")
+    assert any("plain path" in p for p in cm.check_dir(d))

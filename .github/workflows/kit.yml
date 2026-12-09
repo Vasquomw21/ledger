@@ -1,0 +1,27 @@
+name: ledger-kit
+
+# The maintainer suite: checks of the kit's own release (no retired wording, no personal
+# identifiers, the getting-started page runs, the starter config's postures). It is
+# guarded to the upstream repository, so a fork or a project copied from the kit never
+# runs it against its own material; ci.yml carries the ordinary suite.
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  maintainer-suite:
+    if: github.repository == 'Vasquomw21/ledger'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install test + intake deps
+        run: pip install -e ".[test,intake]"
+
+      - name: Maintainer suite
+        run: python -m pytest -q -p no:cacheprovider dev/tests

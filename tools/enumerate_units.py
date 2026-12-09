@@ -28,9 +28,12 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 # Reuse the quote verifier's normalisation + body hash so a unit's identity
 # and the quote-within-unit check share ONE definition of "same text".
 sys.path.insert(0, str(REPO_ROOT / "literature"))
+from html_render import RENDER_VERSION, html_text  # noqa: E402
 from verify_quotes import norm, sha256_text  # noqa: E402
 
 ENUMERATOR_VERSION = "1"
+# An HTML manifest also records html_render.RENDER_VERSION, which check_units compares.
+HTML_ADDRESSING = "html-block"
 # Block elements that carry an asserting unit, in the order a reader meets them.
 HTML_BLOCK_TAGS = ("h1", "h2", "h3", "h4", "h5", "h6", "p", "li", "blockquote")
 # A unit must have at least this many normalised chars to be addressable (matches
@@ -62,9 +65,11 @@ def enumerate_html(raw: str) -> list[dict]:
     """Leaf block elements in document order → units. A block with a nested block
     descendant is a container (skipped) so its text is not double-counted; only
     leaves (the actual paragraphs/items) become units. Deterministic: the order
-    is the document's, the locus is the running ordinal over kept leaves."""
+    is the document's, the locus is the running ordinal over kept leaves. Each unit's
+    text is html_render.html_text, the rendering the full extract uses."""
     from bs4 import BeautifulSoup  # intake-only; lazy so the stdlib tools + check_units
                                    # gate import without it (matches pypdf in enumerate_pdf)
+    from bs4.element import CData, NavigableString
     soup = BeautifulSoup(raw, "lxml")
     for tag in soup(["script", "style", "noscript"]):
         tag.decompose()
@@ -73,7 +78,7 @@ def enumerate_html(raw: str) -> list[dict]:
     for el in soup.find_all(HTML_BLOCK_TAGS):
         if el.find(HTML_BLOCK_TAGS) is not None:
             continue  # container, not a leaf block
-        text = el.get_text(" ", strip=True)
+        text = html_text(el, (NavigableString, CData))
         if len(norm(text)) < UNIT_MIN_CHARS:
             continue
         n += 1
@@ -122,7 +127,7 @@ def build_manifest(lit_dir: Path, key: str, source_type: str,
     raw_bytes = raw_path.read_bytes()
     if raw_path.suffix == ".html":
         units = enumerate_html(raw_bytes.decode("utf-8", errors="ignore"))
-        addressing, fully = "html-block", True
+        addressing, fully = HTML_ADDRESSING, True
     else:
         units = enumerate_pdf(raw_bytes)
         addressing, fully = "pdf-page-para", False
@@ -131,11 +136,15 @@ def build_manifest(lit_dir: Path, key: str, source_type: str,
         "source_type": source_type,
         "source_sha256": hashlib.sha256(raw_bytes).hexdigest(),
         "enumerator_version": ENUMERATOR_VERSION,
+    }
+    if addressing == HTML_ADDRESSING:
+        manifest["render_version"] = RENDER_VERSION
+    manifest.update({
         "enumerated_date": enumerated_date,
         "addressing": addressing,
         "fully_enumerable": fully,
         "units": units,
-    }
+    })
     manifest["manifest_sha256"] = manifest_digest(manifest)
     return manifest
 
@@ -151,7 +160,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--key", required=True, help="ledger/source key (e.g. daniel)")
     ap.add_argument("--source-type", required=True, help="EXTRACTION.md source-type row")
     ap.add_argument("--literature-dir", default=str(REPO_ROOT / "literature"),
-                    help="override literature/ location (cases/tests)")
+                    help="override literature/ location (tests)")
     ap.add_argument("--date", default="00000000",
                     help="enumerated_date stamp (caller supplies; no clock here)")
     ap.add_argument("--check", action="store_true",

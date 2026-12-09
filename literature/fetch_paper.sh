@@ -204,8 +204,8 @@ fi
 # ----- Rung 1b: DOI -> PMCID via NCBI ID converter, then PMC -----
 # Many "paywalled" papers (JAMA, AJCN, …) have a free NIH author-manuscript in PMC
 # under a PMCID the caller never knew. If a DOI is set but no PMCID resolved above,
-# ask the official NCBI ID-converter for one and retry the PMC rung. This is how the
-# eggs-case JAMA/AJCN sources turned out to be open access — do NOT give up before it.
+# ask the official NCBI ID-converter for one and retry the PMC rung — do NOT report a
+# source paywalled before trying it.
 if [ -n "$DOI" ] && [ -z "$PMCID" ]; then
   log "asking NCBI id-converter for a PMCID for $DOI"
   idc_json="$(mktemp "${TMPDIR%/}/idconv.XXXXXX")"

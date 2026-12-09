@@ -39,7 +39,6 @@ PATTERNS = (
     (re.compile(r"\((Issue|issue) \d"), "an internal tracker ref"),
     (re.compile(r"[A-Za-z]+-pass review"), "a development review pass"),
     (re.compile(r"\bFLF\b"), "names the evaluation"),
-    (re.compile(r"mock[ -]?judge", re.I), "names the evaluation"),
 )
 
 

@@ -22,7 +22,7 @@ def test_edge_record_id_matches_the_gate_rule():
     # One definition used by the dashboard + analyzer, matching the assessment gate:
     # covered iff a kind:edge record matches target+grounding; an in-band [rec:] must
     # NAME that record (dangling/mismatched → not covered). Coverage is set-valued.
-    edge_records = {("t:c", "s:g"): {"cov"}}
+    edge_records = {("t:c", "s:g", "supports"): {"cov"}}
     base = {"type": "supports", "target": "t:c", "from_ledger": "s", "grounding": "g"}
     # matching record, no in-band rec → covered
     assert bg.edge_record_id({**base, "rec": None}, edge_records) == "cov"
@@ -37,7 +37,7 @@ def test_edge_record_id_matches_the_gate_rule():
 
 def test_edge_record_id_accepts_competing_records():
     # Two records cover one edge; [rec:] naming either is coverage, no-rec pick is stable.
-    edge_records = {("t:c", "s:g"): {"cov_a", "cov_b"}}
+    edge_records = {("t:c", "s:g", "supports"): {"cov_a", "cov_b"}}
     base = {"type": "supports", "target": "t:c", "from_ledger": "s", "grounding": "g"}
     assert bg.edge_record_id({**base, "rec": "cov_b"}, edge_records) == "cov_b"
     assert bg.edge_record_id({**base, "rec": "cov_a"}, edge_records) == "cov_a"
@@ -90,14 +90,45 @@ def test_double_count_derived(tmp_path):
 def test_assessments_in_graph(tmp_path):
     claims = tmp_path / "verified_claims"
     assess = tmp_path / "assessments"
-    _ledger(claims, "andersen_2020", [("fcs", "we irrefutably show the site")])
-    rec = ar.build_record("rhetorical", "r1", "andersen_2020:fcs",
-                          ["andersen_2020:fcs"], "irrefutably show", "20260613",
+    _ledger(claims, "lindqvist_2020", [("dye", "we irrefutably show the dye")])
+    rec = ar.build_record("rhetorical", "r1", "lindqvist_2020:dye",
+                          ["lindqvist_2020:dye"], "irrefutably show", "20260613",
                           claims_dir=claims)
     ar.write_record(rec, assess_dir=assess)
     g = bg.build_graph(claims, tmp_path / "inquiry.md", assess)
     assert g["assessments"][0]["id"] == "r1"
-    assert "andersen_2020:fcs" in g["nodes"]
+    assert "lindqvist_2020:dye" in g["nodes"]
+
+
+def test_each_assessment_says_whether_the_gate_accepts_it(tmp_path):
+    claims = tmp_path / "verified_claims"
+    assess = tmp_path / "assessments"
+    _ledger(claims, "lindqvist_2020", [("dye", "we irrefutably show the dye was dumped here"),
+                                       ("short", "x")])
+    for rid, grounding in (("sound", "lindqvist_2020:dye"), ("short", "lindqvist_2020:short")):
+        ar.write_record(ar.build_record("rhetorical", rid, "lindqvist_2020:dye", [grounding],
+                                        "irrefutably show", "20260613", claims_dir=claims),
+                        assess_dir=assess)
+    g = bg.build_graph(claims, tmp_path / "inquiry.md", assess)
+    assert {a["id"]: a["valid"] for a in g["assessments"]} == {"sound": True, "short": False}
+
+
+def test_a_malformed_record_is_listed_invalid_not_crashed_on(tmp_path):
+    import json
+    claims = tmp_path / "verified_claims"
+    assess = tmp_path / "assessments"
+    _ledger(claims, "lindqvist_2020", [("dye", "we irrefutably show the dye was dumped here")])
+    path = ar.write_record(ar.build_record("rhetorical", "bad", "lindqvist_2020:dye",
+                                           ["lindqvist_2020:dye"], "irrefutably show",
+                                           "20260613", claims_dir=claims), assess_dir=assess)
+    record = json.loads(path.read_text(encoding="utf-8"))
+    for grounding in ([7], None):
+        record["grounding"] = grounding
+        path.write_text(json.dumps(record), encoding="utf-8")
+        g = bg.build_graph(claims, tmp_path / "inquiry.md", assess)
+        assert [a["valid"] for a in g["assessments"]] == [False], grounding
+    path.write_text("[7]", encoding="utf-8")
+    assert bg.build_graph(claims, tmp_path / "inquiry.md", assess)["assessments"] == []
 
 
 def test_reviews_exported(tmp_path):
@@ -106,7 +137,8 @@ def test_reviews_exported(tmp_path):
     assess = tmp_path / "assessments"
     _ledger(claims, "src", [("s", "the source")])
     _ledger(claims, "dst", [("d", "the target")])
-    edge = ar.build_record("edge", "e1", "dst:d", ["src:s"], "", "20260615", claims_dir=claims)
+    edge = ar.build_record("edge", "e1", "dst:d", ["src:s"], "", "20260615", claims_dir=claims,
+                           relation="supports")
     ar.write_record(edge, assess_dir=assess)
     passed = ar.build_record("faithfulness-pass", "e1-pass", "dst:d", ["src:s"], "",
                              "20260615", claims_dir=claims, reviews=["e1"])

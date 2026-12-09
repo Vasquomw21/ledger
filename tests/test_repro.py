@@ -20,24 +20,24 @@ def write_ledger(run_dir: Path, key: str, claims: list[tuple[str, str]]) -> None
 
 def test_partial_overlap(tmp_path):
     a, b = tmp_path / "a", tmp_path / "b"
-    write_ledger(a, "wilf", [("t1-1", "prior"), ("t1-2", "market")])
-    write_ledger(a, "miller", [("t2-1", "lab")])
-    write_ledger(b, "wilf", [("t1-1", "prior"), ("t1-3", "lab")])
-    write_ledger(b, "miller", [("t2-1", "lab")])
+    write_ledger(a, "reyes", [("t1-1", "prior"), ("t1-2", "upstream")])
+    write_ledger(a, "chen", [("t2-1", "runoff")])
+    write_ledger(b, "reyes", [("t1-1", "prior"), ("t1-3", "runoff")])
+    write_ledger(b, "chen", [("t2-1", "runoff")])
     m = repro.compare(a, b)
-    # addresses: A={wilf:t1-1,wilf:t1-2,miller:t2-1} B={wilf:t1-1,wilf:t1-3,miller:t2-1}
+    # addresses: A={reyes:t1-1,reyes:t1-2,chen:t2-1} B={reyes:t1-1,reyes:t1-3,chen:t2-1}
     assert m["claim_agreement"] == 0.5          # shared 2 / union 4
-    assert m["coverage_match"] == 0.667         # {prior,lab} / {prior,market,lab}
+    assert m["coverage_match"] == 0.667         # {prior,runoff} / {prior,upstream,runoff}
     assert m["attribution_match"] == 1.0        # shared slugs t1-1,t2-1 same keys
     assert m["shared_claims"] == 2
-    assert m["residual"] == ["wilf:t1-2", "wilf:t1-3"]
+    assert m["residual"] == ["reyes:t1-2", "reyes:t1-3"]
 
 
 def test_identical_runs_converge(tmp_path):
     a, b = tmp_path / "a", tmp_path / "b"
     for d in (a, b):
-        write_ledger(d, "wilf", [("t1-1", "prior")])
-        write_ledger(d, "miller", [("t2-1", "lab")])
+        write_ledger(d, "reyes", [("t1-1", "prior")])
+        write_ledger(d, "chen", [("t2-1", "runoff")])
     m = repro.compare(a, b)
     assert m["claim_agreement"] == 1.0
     assert m["coverage_match"] == 1.0
@@ -57,16 +57,16 @@ def write_quoted(run_dir: Path, key: str, claims: list[tuple[str, str, str]]) ->
 
 def test_selection_agreement_is_naming_independent(tmp_path):
     """The same span lifted under DIFFERENT slugs counts as selection agreement but not
-    claim agreement — the eggs-case finding (descriptive vs locus-template slugs)."""
+    claim agreement: one run may name claims descriptively, another by locus template."""
     a, b = tmp_path / "a", tmp_path / "b"
     # Same first span, different slug; second span differs between runs.
-    write_quoted(a, "wilf", [("descriptive-verdict", "q1", "the verdict is zoonosis"),
+    write_quoted(a, "reyes", [("descriptive-verdict", "q1", "the verdict is recovery"),
                              ("extra-a", "q1", "only in run A")])
-    write_quoted(b, "wilf", [("finding-1", "q1", "the verdict is zoonosis"),
+    write_quoted(b, "reyes", [("finding-1", "q1", "the verdict is recovery"),
                              ("extra-b", "q1", "only in run B")])
     m = repro.compare(a, b)
-    # spans: A={wilf:theverdictiszoonosis, wilf:onlyinruna}
-    #        B={wilf:theverdictiszoonosis, wilf:onlyinrunb}  -> shared 1 / union 3
+    # spans: A={reyes:theverdictisrecovery, reyes:onlyinruna}
+    #        B={reyes:theverdictisrecovery, reyes:onlyinrunb}  -> shared 1 / union 3
     assert m["selection_agreement"] == 0.333
     assert m["shared_spans"] == 1
     # slugs never collide (descriptive vs locus-template), so claim_agreement is 0.
@@ -80,13 +80,13 @@ def test_header_prose_is_not_a_locus(tmp_path):
     starts a line with the same **Locus:** tag, and it must not read as a claim."""
     run = tmp_path / "a"
     run.mkdir(parents=True, exist_ok=True)
-    (run / "goodjudgment.md").write_text(
-        "# goodjudgment\n\n"
+    (run / "survey_panel.md").write_text(
+        "# survey_panel\n\n"
         "**Locus:** lines bind each claim to a unit in literature/units/.\n\n"
         '## Claim 1: c1\n\n> "quote 1"\n\n'
         "**ID:** p4\n**Locus:** p4\n**Addresses:** q1\n",
         encoding="utf-8")
-    assert repro.run_loci(run) == {"goodjudgment:p4"}
+    assert repro.run_loci(run) == {"survey_panel:p4"}
 
 
 def test_locus_agreement_ignores_header_prose(tmp_path):
@@ -95,7 +95,7 @@ def test_locus_agreement_ignores_header_prose(tmp_path):
     header = "**Locus:** lines bind each claim to a unit in literature/units/.\n\n"
     for run, locus in ((a, "p4"), (b, "p9")):
         run.mkdir(parents=True, exist_ok=True)
-        (run / "goodjudgment.md").write_text(
+        (run / "survey_panel.md").write_text(
             header + f'## Claim 1: c1\n\n> "quote 1"\n\n'
                      f"**ID:** {locus}\n**Locus:** {locus}\n**Addresses:** q1\n",
             encoding="utf-8")
@@ -105,10 +105,10 @@ def test_locus_agreement_ignores_header_prose(tmp_path):
 
 def test_misattribution_is_caught(tmp_path):
     a, b = tmp_path / "a", tmp_path / "b"
-    write_ledger(a, "wilf", [("t1-1", "prior")])
-    write_ledger(a, "miller", [("t2-1", "lab")])
-    # run B routes the same locus t2-1 to the WRONG voice (wilf, not miller)
-    write_ledger(b, "wilf", [("t1-1", "prior"), ("t2-1", "lab")])
+    write_ledger(a, "reyes", [("t1-1", "prior")])
+    write_ledger(a, "chen", [("t2-1", "runoff")])
+    # run B routes the same locus t2-1 to the WRONG voice (reyes, not chen)
+    write_ledger(b, "reyes", [("t1-1", "prior"), ("t2-1", "runoff")])
     m = repro.compare(a, b)
-    # shared slugs by locus: t1-1 (same key), t2-1 (wilf vs miller) → 1/2
+    # shared slugs by locus: t1-1 (same key), t2-1 (reyes vs chen) → 1/2
     assert m["attribution_match"] == 0.5

@@ -18,7 +18,6 @@ source_of_truth:     markdown+quartz
 the_reader:          a minister
 source_types:        gov reports
 gated_paths:         content/concept_notes/, content/literature_reviews/
-claim_ids:           required
 numeric_citations:   block
 provenance:          required
 structure_layer:     required
@@ -55,7 +54,7 @@ def test_configured_report_shows_blocking(tmp_path):
     assert "project state : configured" in report
     assert "strict (configured)" in report
     assert "BLOCKING" in report
-    assert "claim_ids" in report
+    assert "numeric_citations" in report
 
 
 def test_main_exit_0(tmp_path, monkeypatch):

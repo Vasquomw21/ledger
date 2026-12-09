@@ -5,7 +5,7 @@
 import claim_graph as cg
 
 
-def _ledger(claims_dir, key, *, claims=("fcs-not-expected",), edges=()):
+def _ledger(claims_dir, key, *, claims=("dye-not-expected",), edges=()):
     """Write a minimal ledger with one `## Claim` + `**ID:**` per slug and any
     in-band edge lines appended under the first claim. Returns the file path."""
     claims_dir.mkdir(parents=True, exist_ok=True)
@@ -24,9 +24,9 @@ def _ledger(claims_dir, key, *, claims=("fcs-not-expected",), edges=()):
 # --- address parsing -------------------------------------------------------
 
 def test_parse_address_key_slug():
-    addr = cg.parse_address("andersen_2020:fcs-not-expected")
-    assert addr.key == "andersen_2020"
-    assert addr.slug == "fcs-not-expected"
+    addr = cg.parse_address("lindqvist_2020:dye-not-expected")
+    assert addr.key == "lindqvist_2020"
+    assert addr.slug == "dye-not-expected"
 
 
 def test_parse_address_bare_slug_is_this_ledger():
@@ -36,20 +36,20 @@ def test_parse_address_bare_slug_is_this_ledger():
 
 
 def test_parse_address_lowercases():
-    addr = cg.parse_address("Andersen_2020:FCS-Not-Expected")
-    assert addr == cg.Address("andersen_2020", "fcs-not-expected")
+    addr = cg.parse_address("Lindqvist_2020:Dye-Not-Expected")
+    assert addr == cg.Address("lindqvist_2020", "dye-not-expected")
 
 
 # --- edge-line parsing -----------------------------------------------------
 
 def test_parse_edge_line_full():
     edge = cg.parse_edge_line(
-        "**Rebuts:** segreto_2021:fcs-implies-engineering (grounded by #not-from-backbone)",
-        originating_key="andersen_2020", line_no=12)
+        "**Rebuts:** haddad_2021:dye-implies-dumping (grounded by #not-from-outfall)",
+        originating_key="lindqvist_2020", line_no=12)
     assert edge.edge_type == "rebuts"
-    assert edge.target == cg.Address("segreto_2021", "fcs-implies-engineering")
-    assert edge.grounding == "not-from-backbone"
-    assert edge.originating_key == "andersen_2020"
+    assert edge.target == cg.Address("haddad_2021", "dye-implies-dumping")
+    assert edge.grounding == "not-from-outfall"
+    assert edge.originating_key == "lindqvist_2020"
     assert edge.line_no == 12
 
 
@@ -81,13 +81,13 @@ def test_parse_edge_line_case_insensitive():
 
 def test_parse_ledger_edges_and_iter(tmp_path):
     claims = tmp_path / "verified_claims"
-    _ledger(claims, "andersen_2020",
-            edges=["**Rebuts:** segreto_2021:fcs-implies-engineering "
-                   "(grounded by #fcs-not-expected)"])
-    _ledger(claims, "segreto_2021", claims=("fcs-implies-engineering",))
-    edges = cg.parse_ledger_edges(claims / "andersen_2020.md")
+    _ledger(claims, "lindqvist_2020",
+            edges=["**Rebuts:** haddad_2021:dye-implies-dumping "
+                   "(grounded by #dye-not-expected)"])
+    _ledger(claims, "haddad_2021", claims=("dye-implies-dumping",))
+    edges = cg.parse_ledger_edges(claims / "lindqvist_2020.md")
     assert len(edges) == 1
-    assert edges[0].originating_key == "andersen_2020"
+    assert edges[0].originating_key == "lindqvist_2020"
     # iter_edges sweeps the whole corpus and skips TEMPLATE.
     (claims / "TEMPLATE.md").write_text("**Rebuts:** a:b (grounded by #c)\n")
     assert len(list(cg.iter_edges(claims))) == 1
@@ -97,52 +97,52 @@ def test_parse_ledger_edges_and_iter(tmp_path):
 
 def test_resolve_cross_ledger_present(tmp_path):
     claims = tmp_path / "verified_claims"
-    _ledger(claims, "segreto_2021", claims=("fcs-implies-engineering",))
-    res = cg.resolve(cg.Address("segreto_2021", "fcs-implies-engineering"),
-                     "andersen_2020", claims)
+    _ledger(claims, "haddad_2021", claims=("dye-implies-dumping",))
+    res = cg.resolve(cg.Address("haddad_2021", "dye-implies-dumping"),
+                     "lindqvist_2020", claims)
     assert res.exists and res.reason == ""
-    assert res.ledger_path == claims / "segreto_2021.md"
+    assert res.ledger_path == claims / "haddad_2021.md"
 
 
 def test_resolve_bare_slug_uses_originating_ledger(tmp_path):
     claims = tmp_path / "verified_claims"
-    _ledger(claims, "andersen_2020", claims=("fcs-not-expected",))
-    res = cg.resolve(cg.Address(None, "fcs-not-expected"), "andersen_2020", claims)
+    _ledger(claims, "lindqvist_2020", claims=("dye-not-expected",))
+    res = cg.resolve(cg.Address(None, "dye-not-expected"), "lindqvist_2020", claims)
     assert res.exists
-    assert res.key == "andersen_2020"
+    assert res.key == "lindqvist_2020"
 
 
 def test_resolve_absent_ledger(tmp_path):
     claims = tmp_path / "verified_claims"
     claims.mkdir(parents=True)
-    res = cg.resolve(cg.Address("ghost_2099", "x"), "andersen_2020", claims)
+    res = cg.resolve(cg.Address("ghost_2099", "x"), "lindqvist_2020", claims)
     assert not res.exists
     assert "no ledger" in res.reason
 
 
 def test_resolve_absent_slug(tmp_path):
     claims = tmp_path / "verified_claims"
-    _ledger(claims, "andersen_2020", claims=("fcs-not-expected",))
-    res = cg.resolve(cg.Address("andersen_2020", "no-such-claim"), "andersen_2020", claims)
+    _ledger(claims, "lindqvist_2020", claims=("dye-not-expected",))
+    res = cg.resolve(cg.Address("lindqvist_2020", "no-such-claim"), "lindqvist_2020", claims)
     assert not res.exists
     assert "no claim" in res.reason
 
 
 def test_resolve_ordinal_slug(tmp_path):
     claims = tmp_path / "verified_claims"
-    _ledger(claims, "andersen_2020", claims=("fcs-not-expected",))
+    _ledger(claims, "lindqvist_2020", claims=("dye-not-expected",))
     # The `## Claim 1` header gives a c1 ordinal even without an explicit slug.
-    res = cg.resolve(cg.Address("andersen_2020", "c1"), "andersen_2020", claims)
+    res = cg.resolve(cg.Address("lindqvist_2020", "c1"), "lindqvist_2020", claims)
     assert res.exists
 
 
 def test_resolve_edge_target_and_grounding(tmp_path):
     claims = tmp_path / "verified_claims"
-    _ledger(claims, "andersen_2020",
-            edges=["**Rebuts:** segreto_2021:fcs-implies-engineering "
-                   "(grounded by #fcs-not-expected)"])
-    _ledger(claims, "segreto_2021", claims=("fcs-implies-engineering",))
-    edge = cg.parse_ledger_edges(claims / "andersen_2020.md")[0]
+    _ledger(claims, "lindqvist_2020",
+            edges=["**Rebuts:** haddad_2021:dye-implies-dumping "
+                   "(grounded by #dye-not-expected)"])
+    _ledger(claims, "haddad_2021", claims=("dye-implies-dumping",))
+    edge = cg.parse_ledger_edges(claims / "lindqvist_2020.md")[0]
     target, grounding = cg.resolve_edge(edge, claims)
     assert target.exists
     assert grounding is not None and grounding.exists
@@ -150,9 +150,9 @@ def test_resolve_edge_target_and_grounding(tmp_path):
 
 def test_resolve_edge_dangling_target(tmp_path):
     claims = tmp_path / "verified_claims"
-    _ledger(claims, "andersen_2020",
-            edges=["**Rebuts:** ghost_2099:x (grounded by #fcs-not-expected)"])
-    edge = cg.parse_ledger_edges(claims / "andersen_2020.md")[0]
+    _ledger(claims, "lindqvist_2020",
+            edges=["**Rebuts:** ghost_2099:x (grounded by #dye-not-expected)"])
+    edge = cg.parse_ledger_edges(claims / "lindqvist_2020.md")[0]
     target, grounding = cg.resolve_edge(edge, claims)
     assert not target.exists
     assert grounding is not None and grounding.exists
@@ -162,8 +162,8 @@ def test_resolve_edge_dangling_target(tmp_path):
 
 def test_claim_body_isolates_the_named_claim(tmp_path):
     claims = tmp_path / "verified_claims"
-    _ledger(claims, "andersen_2020", claims=("first-claim", "second-claim"))
-    body = cg.claim_body(claims / "andersen_2020.md", "second-claim")
+    _ledger(claims, "lindqvist_2020", claims=("first-claim", "second-claim"))
+    body = cg.claim_body(claims / "lindqvist_2020.md", "second-claim")
     assert body is not None
     assert "**ID:** second-claim" in body
     assert "first-claim" not in body          # the block is isolated
@@ -171,16 +171,27 @@ def test_claim_body_isolates_the_named_claim(tmp_path):
 
 def test_claim_body_resolves_ordinal(tmp_path):
     claims = tmp_path / "verified_claims"
-    _ledger(claims, "andersen_2020", claims=("a", "b"))
-    assert cg.claim_body(claims / "andersen_2020.md", "c2") is not None
-    assert cg.claim_body(claims / "andersen_2020.md", "no-such") is None
+    _ledger(claims, "lindqvist_2020", claims=("a", "b"))
+    assert cg.claim_body(claims / "lindqvist_2020.md", "c2") is not None
+    assert cg.claim_body(claims / "lindqvist_2020.md", "no-such") is None
 
 
 def test_claim_quote_extracts_verbatim_text(tmp_path):
     claims = tmp_path / "verified_claims"
-    path = claims / "andersen_2020.md"
+    path = claims / "lindqvist_2020.md"
     claims.mkdir(parents=True)
     path.write_text('---\np: "x"\n---\n\n## Claim 1: s\n\n'
-                    '> "the furin cleavage site is not expected"\n\n'
-                    "**ID:** fcs\n**Location:** S1\n", encoding="utf-8")
-    assert "furin cleavage site is not expected" in cg.claim_quote(path, "fcs")
+                    '> "the dye trace is not expected"\n\n'
+                    "**ID:** dye\n**Location:** S1\n", encoding="utf-8")
+    assert "dye trace is not expected" in cg.claim_quote(path, "dye")
+
+
+def test_an_address_never_resolves_into_a_case_alias_or_the_template(tmp_path):
+    claims = tmp_path / "verified_claims"
+    text = _ledger(claims, "b").read_text(encoding="utf-8")
+    (claims / "a.MD").write_text(text, encoding="utf-8")
+    (claims / "TEMPLATE.md").write_text(text, encoding="utf-8")
+    for key in ("a", "template"):
+        res = cg.resolve(cg.parse_address(f"{key}:dye-not-expected"), "b", claims)
+        assert not res.exists and cg.ledger_for_key(claims, key) is None, key
+    assert [p.name for p in cg.ledger_paths(claims)] == ["b.md"]

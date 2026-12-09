@@ -6,13 +6,13 @@
 import json
 
 import assess_record as ar
-import judge_dashboard as jd
+import dashboard as jd
 
 
 def _ledger(claims_dir, key, slug, quote, *, extra=()):
     claims_dir.mkdir(parents=True, exist_ok=True)
     lines = ["---", 'paper: "X"', "---", "",
-             "## Claim 1: summary", "", f'> "{quote}"', "",
+             "## Claim 1: summary", "", f'> "{quote} in the sampled waters"', "",
              f"**ID:** {slug}", "**Location:** Section 1", *extra, ""]
     (claims_dir / f"{key}.md").write_text("\n".join(lines), encoding="utf-8")
 
@@ -24,23 +24,23 @@ def _project(tmp_path, *, finding=None):
     (assess / "_records").mkdir(parents=True)
     (content / "inquiry.md").write_text("# Inquiry\n", encoding="utf-8")
     # a correlated pair supporting one claim, plus an unrelated claim + rhetorical flag
-    _ledger(claims, "chen_2021", "whi", "WHI finding", extra=[
-        "**Supports:** zhao_2022:harmful (grounded by #whi)",
-        "**Correlated-with:** sun_2021:whi (grounded by #whi) "
-        "[kind: exact-cohort-reuse; both identify the WHI cohort]"])
-    _ledger(claims, "sun_2021", "whi", "WHI finding too",
-            extra=["**Supports:** zhao_2022:harmful (grounded by #whi)"])
-    _ledger(claims, "zhao_2022", "harmful", "eggs are harmful")
+    _ledger(claims, "patel_2021", "delta", "Delta Survey finding", extra=[
+        "**Supports:** tanaka_2022:harmful (grounded by #delta)",
+        "**Correlated-with:** ng_2021:delta (grounded by #delta) "
+        "[kind: exact-cohort-reuse; both identify the Delta Survey cohort]"])
+    _ledger(claims, "ng_2021", "delta", "Delta Survey finding too",
+            extra=["**Supports:** tanaka_2022:harmful (grounded by #delta)"])
+    _ledger(claims, "tanaka_2022", "harmful", "nitrate is harmful")
     _ledger(claims, "off_topic", "aside", "an unrelated claim")
 
     def record(**kw):
-        rec = ar.build_record(claims_dir=claims, **kw)
+        rec = ar.build_record(claims_dir=claims, assess_dir=assess, **kw)
         ar.write_record(rec, assess_dir=assess)
         return rec
 
-    # relevant: seals the WHI pair the warning names
-    record(kind="correlated-with", rec_id="whi-double-count", subject="chen_2021:whi",
-           grounding=["chen_2021:whi", "sun_2021:whi"], span="", assessed_date="20260101")
+    # relevant: seals the Delta Survey pair the warning names
+    record(kind="correlated-with", rec_id="delta-double-count", subject="patel_2021:delta",
+           grounding=["patel_2021:delta", "ng_2021:delta"], span="", assessed_date="20260101")
     # not relevant: a flag on the off-topic claim
     record(kind="rhetorical", rec_id="aside-flag", subject="off_topic:aside",
            grounding=["off_topic:aside"], span="unrelated", assessed_date="20260102")
@@ -53,7 +53,7 @@ def _project(tmp_path, *, finding=None):
 
 def test_records_relevant_to_a_warning_sort_first(tmp_path):
     recs = jd.recorded_judgements(_project(tmp_path))
-    assert recs[0]["id"] == "whi-double-count" and recs[0]["relevant"] is True
+    assert recs[0]["id"] == "delta-double-count" and recs[0]["relevant"] is True
     assert recs[1]["id"] == "aside-flag" and recs[1]["relevant"] is False
 
 
@@ -65,10 +65,10 @@ def test_a_records_label_states_its_role_never_its_correctness(tmp_path):
     _ledger(claims, "b_2021", "c", "the target")
 
     def record(**kw):
-        ar.write_record(ar.build_record(claims_dir=claims, **kw), assess_dir=assess)
+        ar.write_record(ar.build_record(claims_dir=claims, assess_dir=assess, **kw), assess_dir=assess)
 
     record(kind="edge", rec_id="e1", subject="b_2021:c", grounding=["a_2020:p"],
-           span="", assessed_date="20260101")
+           span="", assessed_date="20260101", relation="supports")
     record(kind="faithfulness", rec_id="f1", subject="b_2021:c", grounding=["a_2020:p"],
            span="the source", assessed_date="20260101", disputes=["e1"])
     record(kind="faithfulness-pass", rec_id="p1", subject="b_2021:c",
@@ -87,21 +87,21 @@ def test_integrity_is_membership_in_the_validated_set(tmp_path):
     rec["span"] = "silently altered after sealing"
     park.write_text(json.dumps(rec, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     integrity = {r["id"]: r["integrity"] for r in jd.recorded_judgements(root)}
-    assert integrity["whi-double-count"] == "verified"
+    assert integrity["delta-double-count"] == "verified"
     assert integrity["aside-flag"] == "unverified"
 
 
 def test_the_trace_anchor_matches_the_subject(tmp_path):
     recs = {r["id"]: r for r in jd.recorded_judgements(_project(tmp_path))}
-    assert recs["whi-double-count"]["trace_anchor"] == jd.trace_anchor("chen_2021:whi")
+    assert recs["delta-double-count"]["trace_anchor"] == jd.trace_anchor("patel_2021:delta")
 
 
 # ---- Layer 3: authored interpretation ---------------------------------------
 
 def test_an_absent_finding_is_reported_absent(tmp_path):
     interp = jd.authored_interpretation(_project(tmp_path, finding=None))
-    assert interp == {"present": False, "lead": "", "author": "", "date": "",
-                      "has_provenance": False}
+    assert interp == {"present": False, "lead": "", "lead_html": "", "author": "",
+                      "date": "", "has_provenance": False}
 
 
 def test_provenance_is_read_from_frontmatter_not_git(tmp_path):

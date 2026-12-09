@@ -56,7 +56,9 @@
           "subject": {"type": "string"},
           "grounding": {"type": "array", "items": {"type": "string"}},
           "disputes": {"type": "array", "items": {"type": "string"}},
-          "reviews": {"type": "array", "items": {"type": "string"}, "description": "Edge-record ids this record positively reviews (faithfulness-pass)."}
+          "reviews": {"type": "array", "items": {"type": "string"}, "description": "Edge-record ids this record positively reviews (faithfulness-pass)."},
+          "relation": {"type": "string", "description": "For kind=edge: the relation the record judged."},
+          "valid": {"type": "boolean", "description": "Whether the assessment gate accepts the record (sealed, grounded on quotations the quote check can assert, body fresh). A record that fails stays listed with valid false."}
         }
       }
     },

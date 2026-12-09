@@ -26,8 +26,8 @@ SKIN = ("# Subject-specific writing rules (the \"skin\")\n"
         "\n"
         "**This file holds only the rules specific to THIS subject.**\n"
         "\n"
-        "Worked example — the Quantum KE white paper's pack:\n"
-        "- **W1** dual-audience register (a policy so-what AND scientific defensibility)\n"
+        "Worked example — a coastal-survey pack:\n"
+        "- **W1** tide before trend (state the tidal phase of every reading)\n"
         "\n"
         "---\n"
         "\n"
@@ -370,6 +370,13 @@ def test_a_path_inside_the_project_is_contained(kit):
         kit, (kit / "ledger.config.md").read_text(encoding="utf-8")) == []
 
 
+def test_a_gated_entry_through_an_inside_link_is_refused(kit):
+    (kit / "drafts").mkdir()
+    (kit / "alias").symlink_to(kit / "drafts", target_is_directory=True)
+    text = _config(gated_paths="alias/")
+    assert any("passes through a link" in p for p in ia.containment_problems(kit, text))
+
+
 def test_a_gated_directory_behind_a_symlink_is_refused(kit, tmp_path):
     outside = tmp_path.parent / "outside_gated"
     outside.mkdir()
@@ -440,7 +447,7 @@ def test_verification_rejects_a_configured_project_with_lax_postures(kit):
 
     applied, problems = ia.apply_plan(kit, _plan(kit, rules=[], reconfigure=True))
     assert not applied
-    assert any("claim_ids" in p for p in problems)
+    assert any("numeric_citations" in p for p in problems)
     assert _snapshot(kit) == before
 
 

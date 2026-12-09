@@ -12,25 +12,22 @@ source_types:        <peer-reviewed papers | legislation & gov reports | books |
 unpaywall_email:     <your email for the download service>
 # Tracked project mode. pristine = the untouched starter kit (placeholders, empty
 # skin, lax postures — and that is fine); configured = a real bootstrapped subject.
-# skill-ledger-bootstrap flips this to 'configured' AND sets the five strict
-# postures below (claim_ids: required, numeric_citations: block, provenance:
-# required, structure_layer: required, assessment_layer: required). ledger_doctor
+# skill-ledger-bootstrap flips this to 'configured' AND sets the four strict
+# postures below (numeric_citations: block, provenance: required,
+# structure_layer: required, assessment_layer: required). ledger_doctor
 # cross-checks the declared mode against what the project
 # actually looks like (filled fields + written skin): a declared mode that
 # contradicts the derivation is 'broken'. Absent → defer to the derivation.
 project_state:       pristine
-# Prose directories the citation gate covers (comma-separated). Bootstrap
-# appends the per-subject deliverable dir here (e.g. content/white_paper/).
-gated_paths:         content/concept_notes/, content/literature_reviews/
-# Claim-ref posture. A cite may point at a specific quoted claim — (Author YEAR #c1).
-# off = ignore refs · optional = validate a ref when present · required = every cite
-# must carry a resolvable ref. A ref that names a non-existent claim always fails.
-# The kit ships 'optional'; skill-ledger-bootstrap sets 'required' for a real
-# project — it forces every cite to name its quoted claim, closing "right paper,
-# wrong claim". A CONFIGURED project is strict by definition: ledger_doctor (every
-# gate, not just --require-configured) hard-fails a configured project whose
-# claim_ids is not 'required'. To run softer, the project must stay pristine.
-claim_ids:           optional
+# Prose the citation gate covers (comma-separated directories or files; the finding
+# and assessment prose may be written later). Bootstrap appends the per-subject
+# deliverable dir here (e.g. content/white_paper/).
+gated_paths:         content/concept_notes/, content/literature_reviews/, content/finding.md, content/assessments/
+# Citations need no posture: prose cites a claim as [@<key>:<slug>], and every such
+# token must name a ledger by its exact key and a claim by its declared **ID:**.
+# A CONFIGURED project is strict by definition: ledger_doctor (every gate, not just
+# --require-configured) hard-fails a configured project whose four strict postures
+# are not set. To run softer, the project must stay pristine.
 # Numeric/superscript citation markers ([42], method.⁵⁴) can't be resolved to a
 # ledger without a references map. ignore = silent · warn = report, don't block
 # (default) · block = fail the gate on them. Set 'block' if your project is
@@ -52,9 +49,9 @@ structure_layer:     optional
 # bootstrap 'required'.
 assessment_layer:    optional
 # Claim-coverage policy (guards "mechanically green but never modelled"). off
-# (default — opt-in) · warn · required. When on, a claim cited WITH a #ref but
+# (default — opt-in) · warn · required. When on, a claim a citation token names but
 # carrying no role in the argument graph (no edge, no **Addresses:**, no assessment)
-# is reported/blocked. Pairs with claim_ids: required; an empty graph still passes.
+# is reported/blocked. An empty graph still passes.
 graph_coverage:      off
 # Edge-assessment policy. off (default — opt-in) · warn · required. When required, every
 # supports/rebuts edge must be covered by a matching `kind: edge` record (target+grounding),
@@ -106,7 +103,7 @@ attestation_signers: .ledger/allowed_signers
 # warning. See spec/EXTRACTION.md §Coordinate addressing.
 units_layer:         off
 # Synthesis-claim gate. off (default — opt-in) · warn · required. When on, the synthesis
-# prose (content/baseline_comparison.md, inquiry.md, assessments/*.md) is scanned for a
+# prose (content/inquiry.md, finding.md, assessments/*.md) is scanned for a
 # tight watchlist of significance/superiority/novelty/certainty/completeness words; any
 # such claim that carries NO evidence anchor (a key:slug / [[link]] / `tool` ref) and is
 # not hedged is flagged (tools/check_synthesis.py). HONEST LIMIT: this enforces ANCHORING
@@ -118,8 +115,8 @@ skin_rules_file:     content/_ledger/skin_rules.md
 # Whether the subject skin holds rules you stand behind. draft = drafted but not yet
 # sharpened (the project derives as 'drafted': set up, gates lenient); confirmed = these
 # are THIS subject's rules. Absent → ledger_doctor falls back to guessing from the file's
-# shape, which cannot tell your rules from the worked example the kit ships — so a
-# project that says which it has is believed over the guess. `ledger init` writes
+# shape, which cannot tell your rules from a worked example carried by a skin copied
+# from an earlier kit — so a project that says which it has is believed over the guess. `ledger init` writes
 # 'draft'; only you set 'confirmed'.
 skin_state:          <draft | confirmed>
 writing_skill:       skill-ledger-write

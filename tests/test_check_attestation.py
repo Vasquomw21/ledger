@@ -11,7 +11,7 @@ import check_attestation as cat
 import sign_records as sr
 
 
-def _record(runs_dir, key="andersen_2020", host_user="dev@example.com", sig=True):
+def _record(runs_dir, key="lindqvist_2020", host_user="dev@example.com", sig=True):
     runs_dir.mkdir(parents=True, exist_ok=True)
     rec = runs_dir / f"{key}.run.json"
     rec.write_text(json.dumps({"key": key, "host_user": host_user}), encoding="utf-8")
@@ -88,7 +88,7 @@ def test_live_sign_and_verify(tmp_path):
     problems = cat.attestation_problems(runs, signers)
     assert problems == []
     # Tamper the record after signing → signature must fail.
-    rec.write_text(json.dumps({"key": "andersen_2020", "host_user": "dev@example.com",
+    rec.write_text(json.dumps({"key": "lindqvist_2020", "host_user": "dev@example.com",
                                "x": "tampered"}), encoding="utf-8")
     assert cat.attestation_problems(runs, signers) != []
 

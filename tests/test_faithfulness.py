@@ -13,7 +13,7 @@ def _ledger(claims_dir, key, claims, *, extra=()):
     claims_dir.mkdir(parents=True, exist_ok=True)
     lines = ["---", 'paper: "X"', "---", ""]
     for i, (slug, quote) in enumerate(claims, start=1):
-        lines += [f"## Claim {i}: summary", "", f'> "{quote}"', "",
+        lines += [f"## Claim {i}: summary", "", f'> "{quote} in the sampled waters"', "",
                   f"**ID:** {slug}", "**Location:** Section 1"]
         if i == 1:
             lines += list(extra)
@@ -28,21 +28,21 @@ def _dirs(tmp_path):
 def _edge_and_faithfulness(claims, assess):
     """An apt edge record (e1) and a faithfulness record disputing it, both on the
     same subject (the target claim). The grounding quote overreaches its inference."""
-    # andersen's "can arise by a natural process" grounds a Rebuts of segreto's
-    # engineering inference; the faithfulness dispute: possibility != refutation.
-    _ledger(claims, "andersen_2020",
-            [("natural", "the features can arise by a natural evolutionary process")],
-            extra=["**Rebuts:** segreto_2021:engineering "
+    # lindqvist's "can arise by a natural process" grounds a Rebuts of haddad's
+    # dumping inference; the faithfulness dispute: possibility != refutation.
+    _ledger(claims, "lindqvist_2020",
+            [("natural", "the features can arise by a natural seasonal process")],
+            extra=["**Rebuts:** haddad_2021:dumping "
                    "(grounded by #natural) [rec: e1]"])
-    _ledger(claims, "segreto_2021", [("engineering", "the site implies engineering")])
-    edge_rec = ar.build_record("edge", "e1", "segreto_2021:engineering",
-                               ["andersen_2020:natural"], "", "20260614",
-                               claims_dir=claims)
+    _ledger(claims, "haddad_2021", [("dumping", "the dye implies dumping")])
+    edge_rec = ar.build_record("edge", "e1", "haddad_2021:dumping",
+                               ["lindqvist_2020:natural"], "", "20260614",
+                               claims_dir=claims, relation="rebuts")
     ar.write_record(edge_rec, assess_dir=assess)
     faith = ar.build_record("faithfulness", "e1-faithfulness",
-                            "segreto_2021:engineering", ["andersen_2020:natural"],
-                            "can arise by a natural evolutionary process", "20260614",
-                            claims_dir=claims, disputes=["e1"])
+                            "haddad_2021:dumping", ["lindqvist_2020:natural"],
+                            "can arise by a natural seasonal process", "20260614",
+                            claims_dir=claims, assess_dir=assess, disputes=["e1"])
     ar.write_record(faith, assess_dir=assess)
     return edge_rec, faith
 
@@ -53,9 +53,9 @@ def test_valid_faithfulness_record_passes(tmp_path):
     claims, assess = _dirs(tmp_path)
     _edge_and_faithfulness(claims, assess)
     faith = ar.build_record("faithfulness", "e1-faithfulness",
-                            "segreto_2021:engineering", ["andersen_2020:natural"],
-                            "can arise by a natural evolutionary process", "20260614",
-                            claims_dir=claims, disputes=["e1"])
+                            "haddad_2021:dumping", ["lindqvist_2020:natural"],
+                            "can arise by a natural seasonal process", "20260614",
+                            claims_dir=claims, assess_dir=assess, disputes=["e1"])
     assert ca.record_problems(faith, claims) == []
 
 
@@ -63,11 +63,11 @@ def test_valid_faithfulness_record_passes(tmp_path):
 
 def test_faithfulness_empty_disputes_caught(tmp_path):
     claims, assess = _dirs(tmp_path)
-    _ledger(claims, "andersen_2020",
-            [("natural", "can arise by a natural evolutionary process")])
-    faith = ar.build_record("faithfulness", "f0", "andersen_2020:natural",
-                            ["andersen_2020:natural"], "natural evolutionary process",
-                            "20260614", claims_dir=claims, disputes=[])
+    _ledger(claims, "lindqvist_2020",
+            [("natural", "can arise by a natural seasonal process")])
+    faith = ar.build_record("faithfulness", "f0", "lindqvist_2020:natural",
+                            ["lindqvist_2020:natural"], "natural seasonal process",
+                            "20260614", claims_dir=claims, assess_dir=assess, disputes=[])
     problems = ca.record_problems(faith, claims)
     assert any("must dispute at least one record" in p for p in problems)
 
@@ -76,10 +76,10 @@ def test_faithfulness_empty_disputes_caught(tmp_path):
 
 def test_faithfulness_span_not_substring_caught(tmp_path):
     claims, assess = _dirs(tmp_path)
-    _ledger(claims, "andersen_2020", [("natural", "a measured, hedged statement")])
-    faith = ar.build_record("faithfulness", "f1", "andersen_2020:natural",
-                            ["andersen_2020:natural"], "irrefutably proves it",
-                            "20260614", claims_dir=claims, disputes=["x"])
+    _ledger(claims, "lindqvist_2020", [("natural", "a measured, hedged statement")])
+    faith = ar.build_record("faithfulness", "f1", "lindqvist_2020:natural",
+                            ["lindqvist_2020:natural"], "irrefutably proves it",
+                            "20260614", claims_dir=claims, assess_dir=assess, disputes=["x"])
     problems = ca.record_problems(faith, claims)
     assert any("faithfulness span is not a substring" in p for p in problems)
 
@@ -91,21 +91,23 @@ def test_edge_and_dispute_pass_under_required(tmp_path, monkeypatch):
     _edge_and_faithfulness(claims, assess)
     argv = ["check_assessment.py", "--claims-dir", str(claims),
             "--assess-dir", str(assess), "--assessment", "required",
-            "--edge-assessments", "required"]
+            "--edge-assessments", "required",
+            "--content-dir", str(tmp_path / "content")]
     monkeypatch.setattr("sys.argv", argv)
     assert ca.main() == 0   # edge has [rec: e1]; faithfulness disputes it, same subject
 
 
 def test_faithfulness_dispute_wrong_subject_caught(tmp_path):
     claims, assess = _dirs(tmp_path)
-    _ledger(claims, "andersen_2020", [("natural", "can arise by a natural process")])
-    _ledger(claims, "segreto_2021", [("engineering", "implies engineering")])
-    edge = ar.build_record("edge", "e1", "segreto_2021:engineering",
-                           ["andersen_2020:natural"], "", "20260614", claims_dir=claims)
+    _ledger(claims, "lindqvist_2020", [("natural", "can arise by a natural process")])
+    _ledger(claims, "haddad_2021", [("dumping", "implies dumping")])
+    edge = ar.build_record("edge", "e1", "haddad_2021:dumping",
+                           ["lindqvist_2020:natural"], "", "20260614", claims_dir=claims,
+                           relation="rebuts")
     # faithfulness names a DIFFERENT subject than the edge record it disputes.
-    faith = ar.build_record("faithfulness", "f1", "andersen_2020:natural",
-                            ["andersen_2020:natural"], "natural process", "20260614",
-                            claims_dir=claims, disputes=["e1"])
+    faith = ar.build_record("faithfulness", "f1", "lindqvist_2020:natural",
+                            ["lindqvist_2020:natural"], "natural process", "20260614",
+                            claims_dir=claims, assess_dir=assess, disputes=["e1"])
     problems = ca.dispute_problems({"e1": edge, "f1": faith})
     assert any("different" in p for p in problems)
 
@@ -128,10 +130,10 @@ def test_probe_counts_faithfulness_pass(tmp_path, capsys):
             extra=["**Supports:** dst:d (grounded by #s)"])
     _ledger(claims, "dst", [("d", "target claim")])
     edge = ar.build_record("edge", "e1", "dst:d", ["src:s"], "", "20260615",
-                           claims_dir=claims)
+                           claims_dir=claims, relation="supports")
     ar.write_record(edge, assess_dir=assess)
     passed = ar.build_record("faithfulness-pass", "e1-pass", "dst:d", ["src:s"], "",
-                             "20260615", claims_dir=claims, reviews=["e1"])
+                             "20260615", claims_dir=claims, assess_dir=assess, reviews=["e1"])
     ar.write_record(passed, assess_dir=assess)
     assert fp.probe(claims, assess) == 0
     out = capsys.readouterr().out
@@ -142,17 +144,20 @@ def test_probe_counts_faithfulness_pass(tmp_path, capsys):
 def test_probe_disputed_record_ids(tmp_path):
     claims, assess = _dirs(tmp_path)
     _edge_and_faithfulness(claims, assess)
-    assert fp.disputed_record_ids(assess / ar.RECORDS_DIR_NAME) == {"e1"}
+    assert fp.disputed_record_ids(assess / ar.RECORDS_DIR_NAME, claims) == {"e1"}
 
 
 def test_probe_passed_record_ids(tmp_path):
     claims, assess = _dirs(tmp_path)
     _ledger(claims, "src", [("s", "specific source claim")])
     _ledger(claims, "dst", [("d", "target claim")])
+    edge = ar.build_record("edge", "e1", "dst:d", ["src:s"], "", "20260615",
+                           claims_dir=claims, relation="supports")
+    ar.write_record(edge, assess_dir=assess)
     passed = ar.build_record("faithfulness-pass", "e1-pass", "dst:d", ["src:s"], "",
-                             "20260615", claims_dir=claims, reviews=["e1"])
+                             "20260615", claims_dir=claims, assess_dir=assess, reviews=["e1"])
     ar.write_record(passed, assess_dir=assess)
-    assert fp.passed_record_ids(assess / ar.RECORDS_DIR_NAME) == {"e1"}
+    assert fp.passed_record_ids(assess / ar.RECORDS_DIR_NAME, claims) == {"e1"}
 
 
 def test_probe_ignores_dangling_inband_rec(tmp_path, capsys):

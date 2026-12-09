@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import sys
 from collections import Counter
@@ -32,15 +33,16 @@ from dataclasses import dataclass
 from itertools import combinations
 from pathlib import Path
 
-from check_citations import gated_prefixes, is_gated, parse_config
+from check_citations import gated_files, gated_prefixes, parse_config
 import claim_graph as cg
 import schema_check
-from assess_record import (ASSESS_DIR, ASSESS_KINDS, CLAIMS_DIR, RECORDS_DIR_NAME,
-                           REQUIRED_FIELDS, subject_body_sha256)
+from assess_record import (ASSESS_DIR, ASSESS_KINDS, ASSESS_VERSION, CLAIMS_DIR,
+                           RECORDS_DIR_NAME, REQUIRED_FIELDS, grounding_sha256,
+                           subject_body_sha256)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "literature"))
-from verify_quotes import read_frontmatter, run_record_digest  # noqa: E402
+from verify_quotes import read_frontmatter, run_record_digest, text_lines  # noqa: E402
 
 # In-band assessment markers (authored under a claim, like edges).
 REC_REF_RE = re.compile(r"\[rec:\s*([\w-]+)\]")
@@ -122,12 +124,8 @@ def _declared_correlation_pairs(claims_dir: Path) -> set[frozenset]:
     """Every {ledger-key pair} a `Correlated-with:` line declares — the edges a
     classification may name. Read corpus-free from the ledgers, order-independent."""
     pairs: set[frozenset] = set()
-    if not claims_dir.is_dir():
-        return pairs
-    for ledger in sorted(claims_dir.glob("*.md")):
-        if ledger.stem == "TEMPLATE":
-            continue
-        for line in ledger.read_text(encoding="utf-8", errors="ignore").splitlines():
+    for ledger in cg.ledger_paths(claims_dir):
+        for _n, line in text_lines(ledger):
             m = CORRELATED_RE.match(line.strip())
             if m:
                 tgt = cg.parse_address(m.group(1))
@@ -258,6 +256,10 @@ def record_problems(record: dict, claims_dir: Path) -> list[str]:
     # The record must first conform to the published shape (spec/schemas), so the
     # gate and the emitter cannot drift; deeper semantic checks follow below.
     problems = [f"{rid}: schema — {e}" for e in schema_check.validate(record, _assess_schema())]
+    # The checks below assume the shape: a record that breaks it (a grounding that is
+    # not a string) is reported here, not crashed on.
+    if problems:
+        return problems
     missing = [f for f in REQUIRED_FIELDS if f not in record]
     if missing:
         return problems + [f"{rid}: record missing field(s): {', '.join(missing)}"]
@@ -278,13 +280,30 @@ def record_problems(record: dict, claims_dir: Path) -> list[str]:
         g_res = cg.resolve(cg.parse_address(g), subj.key or "", claims_dir)
         if not g_res.exists:
             problems.append(f"{rid}: grounding '{g}' unresolved — {g_res.reason}")
+        elif not g_res.quoted:
+            problems.append(f"{rid}: grounding '{g}' carries no quotation the quote "
+                            "check can assert, so the judgement rests on nothing checked")
     # body_sha256 binds to the subject claim's CURRENT body (stale = edited since).
     current = subject_body_sha256(record["subject"], claims_dir)
     if subj_res.exists and record["body_sha256"] != current:
         problems.append(f"{rid}: body_sha256 stale — the subject claim was edited "
                         "after the judgement (re-run assess_record.py --reseal)")
+    if str(record.get("assess_version", "")) != ASSESS_VERSION:
+        problems.append(f"{rid}: assess_version {record.get('assess_version')!r} is not "
+                        f"{ASSESS_VERSION!r} — the record does not bind its grounding "
+                        "(re-run assess_record.py --reseal)")
+    elif record.get("grounding_sha256") != grounding_sha256(
+            record["subject"], list(record["grounding"]), claims_dir):
+        problems.append(f"{rid}: grounding_sha256 stale — a grounding claim was edited "
+                        "after the judgement (re-run assess_record.py --reseal)")
+    if record["kind"] == "edge" and record.get("relation") not in ASSESSED_EDGE_TYPES:
+        problems.append(f"{rid}: an edge record must name the relation it judged "
+                        "(relation: supports or rebuts)")
     # A rhetorical OR faithfulness span must be a substring of its grounding
     # claim's quote — the flag/challenge is pinned to real words.
+    if record["kind"] == "faithfulness" and not str(record.get("span", "")).strip():
+        problems.append(f"{rid}: a faithfulness record must name the span of the "
+                        "grounding quote it contests (--span)")
     if record["kind"] in ("rhetorical", "faithfulness") and record.get("span"):
         ground = record["grounding"][0] if record["grounding"] else record["subject"]
         addr = cg.parse_address(ground)
@@ -305,15 +324,21 @@ def record_problems(record: dict, claims_dir: Path) -> list[str]:
 
 
 def load_records(records_dir: Path) -> list[tuple[str, dict | None, str]]:
-    """(stem, record|None, error) for each *.assess.json (None+error if unreadable)."""
+    """(stem, record|None, error) for each *.assess.json (None+error if unreadable, or
+    if its root is not a JSON object, which every reader would otherwise crash on)."""
     out: list[tuple[str, dict | None, str]] = []
     if not records_dir.is_dir():
         return out
     for path in sorted(records_dir.glob("*.assess.json")):
         try:
-            out.append((path.stem, json.loads(path.read_text(encoding="utf-8")), ""))
+            record = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             out.append((path.stem, None, str(exc)))
+            continue
+        if isinstance(record, dict):
+            out.append((path.stem, record, ""))
+        else:
+            out.append((path.stem, None, f"root is a JSON {type(record).__name__}, not an object"))
     return out
 
 
@@ -353,7 +378,7 @@ def load_records_validated(records_dir: Path, claims_dir: Path):
 def valid_edge_coverage(records_dir: Path, claims_dir: Path) -> dict[tuple[str, str], set[str]]:
     """Edge coverage from valid records only — what the gate blocks on, for read-only use."""
     _all, valid, _ids, _probs = load_records_validated(records_dir, claims_dir)
-    return edge_record_coverage(valid)
+    return edge_record_coverage(valid, claims_dir)
 
 
 # ---- [rec:] references in prose: one resolver for the gate and the renderers ----
@@ -396,12 +421,10 @@ def iter_rec_markers(text: str):
 
 
 def gated_prose(content_dir: Path, prefixes: list[str]) -> list[Path]:
-    """Every gated .md under content_dir. Follows gated_paths, so ungated material —
-    a captured baseline, say — is never held to the reference rule."""
-    if not content_dir.is_dir():
-        return []
-    return [p for p in sorted(content_dir.rglob("*.md"))
-            if is_gated(str(p), prefixes)]
+    """Every gated prose file in the project content_dir belongs to. Follows gated_paths,
+    so ungated material — a captured baseline, say — is never held to the reference
+    rule, and gated prose outside content/ is."""
+    return gated_files(prefixes, content_dir.parent)
 
 
 def resolve_rec_refs(content_dir: Path, records_dir: Path, claims_dir: Path,
@@ -447,15 +470,12 @@ def inband_problems(claims_dir: Path, record_ids: set[str]) -> list[str]:
     """In-band marker checks: every `[rec: id]` names a real record; a
     performed-settling claim co-occurs with an open crux."""
     problems: list[str] = []
-    if not claims_dir.is_dir():
-        return problems
-    for ledger in sorted(claims_dir.glob("*.md")):
-        if ledger.stem == "TEMPLATE":
-            continue
-        text = ledger.read_text(encoding="utf-8", errors="ignore")
+    for ledger in cg.ledger_paths(claims_dir):
         has_performed = has_crux = False
-        for line in text.splitlines():
+        for _n, line in text_lines(ledger):
             stripped = line.strip()
+            if stripped.startswith(">"):
+                continue                  # a quotation is the source's text, never a marker
             for rid in REC_REF_RE.findall(stripped):
                 if rid.lower() not in record_ids:
                     problems.append(f"{ledger.stem}: [rec: {rid}] has no record "
@@ -470,17 +490,16 @@ def inband_problems(claims_dir: Path, record_ids: set[str]) -> list[str]:
     return problems
 
 
-def _sealed_correlation_pairs(records_dir: Path | None) -> dict[frozenset, str]:
-    """{ledger-key pair} -> correlated-with record id. The pair is the set of ledger keys
-    the record grounds — how a sealed record names the two sources it relates."""
+def _sealed_correlation_pairs(records_dir: Path | None,
+                              claims_dir: Path) -> dict[frozenset, str]:
+    """{ledger-key pair} -> id of a VALID correlated-with record. The pair is the set of
+    ledger keys the record grounds — how a sealed record names the two sources it relates.
+    Only records the gate accepts count, so a view never calls an unsealed one sealed."""
     pairs: dict[frozenset, str] = {}
     if not records_dir or not records_dir.is_dir():
         return pairs
-    for path in sorted(records_dir.glob("*.json")):
-        try:
-            rec = json.loads(path.read_text(encoding="utf-8"))
-        except (ValueError, OSError):
-            continue
+    _all, valid, _ids, _probs = load_records_validated(records_dir, claims_dir)
+    for _rid, rec in sorted(valid.items()):
         if rec.get("kind") != "correlated-with":
             continue
         keys = {cg.parse_address(str(g)).key for g in (rec.get("grounding") or [])}
@@ -503,14 +522,12 @@ def double_count_findings(claims_dir: Path, records_dir: Path | None = None,
     supporters: dict[str, set[str]] = {}
     for edge in cg.iter_edges(claims_dir):
         if edge.edge_type == "supports":
-            tgt = edge.target.render(edge.originating_key)
+            tgt = cg.canonical(edge.target, edge.originating_key, claims_dir)
             supporters.setdefault(tgt, set()).add(edge.originating_key)
     causes: dict[frozenset, tuple[str, str]] = {}
     if claims_dir.is_dir():
-        for ledger in sorted(claims_dir.glob("*.md")):
-            if ledger.stem == "TEMPLATE":
-                continue
-            for line in ledger.read_text(encoding="utf-8", errors="ignore").splitlines():
+        for ledger in cg.ledger_paths(claims_dir):
+            for _n, line in text_lines(ledger):
                 m = CORRELATED_RE.match(line.strip())
                 if m:
                     tgt = cg.parse_address(m.group(1))
@@ -518,7 +535,7 @@ def double_count_findings(claims_dir: Path, records_dir: Path | None = None,
                                       tgt.key or ledger.stem.lower()})
                     inline_kind, basis = parse_correlation_cause(line)
                     causes[pair] = (kinds.get(pair, inline_kind), basis)
-    sealed = _sealed_correlation_pairs(records_dir)
+    sealed = _sealed_correlation_pairs(records_dir, claims_dir)
     findings: list[DoubleCount] = []
     for tgt, keys in sorted(supporters.items()):
         for a, b in combinations(sorted(keys), 2):
@@ -529,45 +546,58 @@ def double_count_findings(claims_dir: Path, records_dir: Path | None = None,
     return findings
 
 
-def _record_edge_key(rec: dict) -> tuple[str, str] | None:
-    """Canonical (target, grounding) key for a kind: edge record, matching `_edge_key`
-    (so a bare same-ledger grounding qualifies to the edge key). None if incomplete."""
+EdgeKey = tuple[str, str, str]   # (canonical target, canonical grounding, relation)
+
+
+def _record_edge_key(rec: dict, claims_dir: Path | None) -> EdgeKey | None:
+    """The edge a kind: edge record judged, as `edge_key` names it. With claims_dir the
+    addresses are resolved to canonical names; without it they are taken as written
+    (graph.json already carries canonical ones). None if incomplete."""
     subj = cg.parse_address(str(rec.get("subject", "")))
     grounding = rec.get("grounding") or []
-    if not subj.slug or not grounding:
+    relation = str(rec.get("relation", "")).lower()
+    if not subj.slug or not grounding or not relation:
         return None
     g = cg.parse_address(str(grounding[0]))
-    return subj.render().lower(), g.render(subj.key).lower()
+    if claims_dir is None:
+        return subj.render().lower(), g.render(subj.key).lower(), relation
+    key = subj.key or ""
+    return (cg.canonical(subj, key, claims_dir), cg.canonical(g, key, claims_dir), relation)
 
 
-def edge_record_coverage(records_by_id: dict[str, dict]) -> dict[tuple[str, str], set[str]]:
-    """(target, grounding) -> {ids} of the kind: edge records covering that edge. Lets a
-    record cover an edge without editing the stamped ledger; competing records both keyed."""
-    covered: dict[tuple[str, str], set[str]] = {}
+def edge_record_coverage(records_by_id: dict[str, dict],
+                         claims_dir: Path | None = None) -> dict[EdgeKey, set[str]]:
+    """edge key -> {ids} of the kind: edge records covering that edge. Lets a record
+    cover an edge without editing the stamped ledger; competing records both keyed."""
+    covered: dict[EdgeKey, set[str]] = {}
     for rid, rec in records_by_id.items():
         if rec.get("kind") != "edge":
             continue
-        key = _record_edge_key(rec)
+        key = _record_edge_key(rec, claims_dir)
         if key:
             covered.setdefault(key, set()).add(rid)
     return covered
 
 
-def covering_record(target: str, grounding: str, rec: str | None,
-                    coverage: dict[tuple[str, str], set[str]]) -> str | None:
+def covering_record(key: EdgeKey, rec: str | None,
+                    coverage: dict[EdgeKey, set[str]]) -> str | None:
     """The covering kind: edge record id, or None — the one rule the gate, builder and
     probe share. An in-band `[rec:]` counts only if it names a covering record."""
-    ids = coverage.get((target.lower(), grounding.lower())) or set()
+    ids = coverage.get(tuple(part.lower() for part in key)) or set()
     if rec:
         r = str(rec).lower()
         return r if r in ids else None
     return min(ids) if ids else None
 
 
-def _edge_key(edge: cg.Edge) -> tuple[str, str]:
-    target = edge.target.render(edge.originating_key).lower()
-    grounding = f"{edge.originating_key}:{edge.grounding or '?'}".lower()
-    return target, grounding
+def edge_key(edge: cg.Edge, claims_dir: Path) -> EdgeKey:
+    """An edge as the claims it resolves to plus its relation, so a respelt edge keeps
+    its record and a changed relation loses it."""
+    origin = edge.originating_key
+    target = cg.canonical(edge.target, origin, claims_dir)
+    grounding = (cg.canonical(cg.Address(None, edge.grounding), origin, claims_dir)
+                 if edge.grounding else f"{origin}:?".lower())
+    return target, grounding, edge.edge_type.lower()
 
 
 def edge_assessment_problems(claims_dir: Path, record_ids: set[str],
@@ -581,8 +611,7 @@ def edge_assessment_problems(claims_dir: Path, record_ids: set[str],
             continue
         label = (f"{edge.originating_key}:{edge.grounding or '?'} "
                  f"--{edge.edge_type}--> {edge.target.render(edge.originating_key)}")
-        target, grounding = _edge_key(edge)
-        if covering_record(target, grounding, edge.rec, edge_records) is not None:
+        if covering_record(edge_key(edge, claims_dir), edge.rec, edge_records) is not None:
             continue
         if edge.rec is None:
             problems.append(f"{label}: no assessment record — a {edge.edge_type} edge "
@@ -597,40 +626,82 @@ def edge_assessment_problems(claims_dir: Path, record_ids: set[str],
     return problems
 
 
-def dispute_problems(records_by_id: dict[str, dict]) -> list[str]:
-    """A `disputes` link must name a real record that assesses the SAME subject —
-    a competing assessment contests a specific judgement, not a different claim."""
-    problems: list[str] = []
-    for rid, rec in sorted(records_by_id.items()):
-        for d in rec.get("disputes", []) or []:
-            d = str(d).lower()
-            if d not in records_by_id:
-                problems.append(f"{rid}: disputes '{d}' which is not a record")
-            elif str(records_by_id[d].get("subject", "")).lower() \
-                    != str(rec.get("subject", "")).lower():
-                problems.append(f"{rid}: disputes '{d}' but they assess different "
-                                "subjects (a dispute must contest the same claim)")
-    return problems
+def _judged_claims(rec: dict, claims_dir: Path | None) -> tuple[str, str]:
+    """(subject, first grounding) as the claims they resolve to, or as written (lower-cased)
+    without a claims_dir."""
+    subj = cg.parse_address(str(rec.get("subject", "")))
+    grounding = rec.get("grounding") or [""]
+    g = cg.parse_address(str(grounding[0]))
+    if claims_dir is None:
+        return subj.render().lower(), g.render(subj.key).lower()
+    key = subj.key or ""
+    return cg.canonical(subj, key, claims_dir), cg.canonical(g, key, claims_dir)
 
 
-def review_problems(records_by_id: dict[str, dict]) -> list[str]:
-    """A `reviews` link must name a real edge record on the SAME subject — a
-    positive faithfulness pass is about a specific inference, not a loose claim."""
-    problems: list[str] = []
+def _link_problem(rid: str, rec: dict, field: str, tid: str,
+                  records_by_id: dict[str, dict], claims_dir: Path | None) -> str | None:
+    """Why the `field` (disputes|reviews) link from rec to tid is invalid, or None. A link
+    judges one version of one inference: the same subject, the same grounding claim, and
+    the record_sha256 it sealed in linked_sha256."""
+    verb = "disputes" if field == "disputes" else "reviews"
+    target = records_by_id.get(tid)
+    if target is None:
+        return f"{rid}: {verb} '{tid}' which is not a record"
+    if field == "reviews" and target.get("kind") != "edge":
+        return f"{rid}: {verb} '{tid}' which is not an edge record"
+    mine, theirs = _judged_claims(rec, claims_dir), _judged_claims(target, claims_dir)
+    if mine[0] != theirs[0]:
+        return (f"{rid}: {verb} '{tid}' but they assess different subjects (a "
+                f"{'dispute must contest' if field == 'disputes' else 'pass must review'} "
+                "the same claim)")
+    if mine[1] != theirs[1]:
+        return (f"{rid}: {verb} '{tid}' but rests on a different grounding claim "
+                f"({mine[1]} vs {theirs[1]}), so it judges another inference")
+    sealed = (rec.get("linked_sha256") or {}).get(tid)
+    if not sealed or sealed != target.get("record_sha256"):
+        return (f"{rid}: {verb} '{tid}' but did not seal that version of it "
+                "(re-run assess_record.py --reseal on this record)")
+    return None
+
+
+def _links(records_by_id: dict[str, dict], field: str, claims_dir: Path | None):
     for rid, rec in sorted(records_by_id.items()):
-        for reviewed in rec.get("reviews", []) or []:
-            reviewed = str(reviewed).lower()
-            if reviewed not in records_by_id:
-                problems.append(f"{rid}: reviews '{reviewed}' which is not a record")
-                continue
-            target = records_by_id[reviewed]
-            if target.get("kind") != "edge":
-                problems.append(f"{rid}: reviews '{reviewed}' which is not an edge record")
-            elif str(target.get("subject", "")).lower() \
-                    != str(rec.get("subject", "")).lower():
-                problems.append(f"{rid}: reviews '{reviewed}' but they assess different "
-                                "subjects (a pass must review the same edge target)")
-    return problems
+        for tid in rec.get(field, []) or []:
+            tid = str(tid).lower()
+            yield rid, rec, tid, _link_problem(rid, rec, field, tid, records_by_id, claims_dir)
+
+
+def dispute_problems(records_by_id: dict[str, dict],
+                     claims_dir: Path | None = None) -> list[str]:
+    """A `disputes` link must name a real record judging the SAME subject from the same
+    grounding claim, in the version it sealed."""
+    return [p for *_x, p in _links(records_by_id, "disputes", claims_dir) if p]
+
+
+def review_problems(records_by_id: dict[str, dict],
+                    claims_dir: Path | None = None) -> list[str]:
+    """A `reviews` link must name a real edge record judging the same inference (subject
+    and grounding claim), in the version it sealed."""
+    return [p for *_x, p in _links(records_by_id, "reviews", claims_dir) if p]
+
+
+def valid_link_targets(records_dir: Path, claims_dir: Path, kind: str) -> set[str]:
+    """Ids validly disputed (kind=faithfulness) or reviewed (kind=faithfulness-pass) by a
+    record the gate accepts — what a view may report as contested or reviewed."""
+    field = "disputes" if kind == "faithfulness" else "reviews"
+    return {str(tid).lower()
+            for rec in link_accepted_records(records_dir, claims_dir).values()
+            if rec.get("kind") == kind for tid in rec.get(field) or []}
+
+
+def link_accepted_records(records_dir: Path, claims_dir: Path) -> dict[str, dict]:
+    """The gate-valid records whose every disputes/reviews link is valid — the records a
+    view may show as contesting or upholding a judgement."""
+    all_by_id, valid, _ids, _probs = load_records_validated(records_dir, claims_dir)
+    bad = {rid for field in ("disputes", "reviews")
+           for rid, _rec, tid, problem in _links(all_by_id, field, claims_dir)
+           if problem or tid not in valid}
+    return {rid: rec for rid, rec in valid.items() if rid not in bad}
 
 
 def calibration_problems(assess_dir: Path) -> list[str]:
@@ -651,9 +722,14 @@ def calibration_problems(assess_dir: Path) -> list[str]:
                 problems.append(f"{note.stem}: calibration note missing '{field}'")
                 continue
             try:
-                nums[field] = float(raw)
+                value = float(raw)
             except ValueError:
                 problems.append(f"{note.stem}: '{field}' is not numeric ('{raw}')")
+                continue
+            if not math.isfinite(value):
+                problems.append(f"{note.stem}: '{field}' is not a finite number ('{raw}')")
+                continue
+            nums[field] = value
         if "calibrated_confidence" in nums and "inside_view" in nums \
                 and nums["calibrated_confidence"] > nums["inside_view"]:
             problems.append(f"{note.stem}: calibrated_confidence "
@@ -706,8 +782,8 @@ def main() -> int:
     problems.extend(rec_ref_problems(resolve_rec_refs(
         Path(args.content_dir), assess_dir / RECORDS_DIR_NAME, claims_dir,
         gated_prefixes(config), root=Path(args.content_dir).parent)))
-    problems.extend(dispute_problems(records_by_id))
-    problems.extend(review_problems(records_by_id))
+    problems.extend(dispute_problems(records_by_id, claims_dir))
+    problems.extend(review_problems(records_by_id, claims_dir))
     problems.extend(calibration_problems(assess_dir))
 
     content_dir = Path(args.content_dir)
@@ -717,7 +793,7 @@ def main() -> int:
 
     # Only valid records cover an edge (an invalid one must not satisfy required).
     edge_problems = (edge_assessment_problems(
-        claims_dir, record_ids, edge_record_coverage(valid_records_by_id))
+        claims_dir, record_ids, edge_record_coverage(valid_records_by_id, claims_dir))
                      if edge_mode != "off" else [])
 
     exit_code = 0

@@ -1,9 +1,11 @@
 # Tests for the faithfulness-eval harness (corpus-free). A tiny in-memory benchmark +
 # verdicts exercises the confusion matrix and rates; the class-balance guard fires on a
 # one-sided benchmark; --emit-blind hides the gold label and rationale; verdict synonyms
-# normalise; an unscored case is reported, never silently counted correct. The shipped
-# spec/examples/faithfulness_bench.jsonl is also loaded to confirm it parses + balances.
+# normalise; an unscored case is reported, never silently counted correct.
 import json
+from pathlib import Path
+
+import pytest
 
 import faithfulness_eval as fe
 
@@ -85,10 +87,67 @@ def test_load_bench_rejects_bad_gold(tmp_path):
         pass
 
 
-def test_shipped_benchmark_parses_and_balances():
-    bench = fe.load_bench(fe.BENCH)
-    balance = fe.class_balance(bench)
-    assert balance["out-of-context"] > 0 and balance["apt"] > 0
-    # IDs are unique (a duplicate would let one verdict score two cases).
+MINI_BENCH = Path(__file__).resolve().parent / "fixtures" / "faithfulness" / "mini_bench.jsonl"
+
+
+def test_fixture_benchmark_parses_and_balances():
+    bench = fe.load_bench(MINI_BENCH)
+    assert fe.class_balance(bench) == {"out-of-context": 2, "apt": 2}
     ids = [c["id"] for c in bench]
     assert len(ids) == len(set(ids))
+
+
+def test_cli_scores_a_named_benchmark_end_to_end(tmp_path, capsys):
+    """The harness runs on a benchmark given by --bench, with no shipped default."""
+    assert fe.main(["--bench", str(MINI_BENCH), "--emit-blind"]) == 0
+    blind = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert len(blind) == 4 and all("gold" not in c for c in blind)
+
+    verdicts = tmp_path / "v.jsonl"
+    verdicts.write_text("".join(
+        json.dumps({"id": c["id"], "verdict": "apt"}) + "\n" for c in blind), encoding="utf-8")
+    assert fe.main(["--bench", str(MINI_BENCH), "--score", str(verdicts), "--json"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["confusion"] == {"tp": 0, "fp": 0, "tn": 2, "fn": 2}
+
+
+def test_bench_is_required():
+    with pytest.raises(SystemExit) as exit_info:
+        fe.main(["--emit-blind"])
+    assert exit_info.value.code == 2
+
+
+def _ledgers(claims_dir, keys):
+    claims_dir.mkdir(exist_ok=True)
+    for case in fe.load_bench(MINI_BENCH):
+        if case["source_key"] in keys:
+            (claims_dir / f"{case['source_key']}.md").write_text(
+                f'## Claim 1: x\n\n> "{case["quote"]}"\n', encoding="utf-8")
+
+
+def test_reproof_of_every_line_passes(tmp_path):
+    keys = {c["source_key"] for c in fe.load_bench(MINI_BENCH)}
+    _ledgers(tmp_path / "claims", keys)
+    assert fe.main(["--bench", str(MINI_BENCH), "--claims-dir", str(tmp_path / "claims")]) == 0
+
+
+def test_reproof_fails_on_a_line_with_no_ledger(tmp_path, capsys):
+    _ledgers(tmp_path / "claims", {"okafor_2022"})
+    assert fe.main(["--bench", str(MINI_BENCH), "--claims-dir", str(tmp_path / "claims")]) == 2
+    assert "no ledger lindqvist_2020.md" in capsys.readouterr().err
+
+
+def test_reproof_that_proves_nothing_fails_even_when_missing_is_allowed(tmp_path, capsys):
+    (tmp_path / "claims").mkdir()
+    assert fe.main(["--bench", str(MINI_BENCH), "--claims-dir", str(tmp_path / "claims"),
+                    "--allow-missing"]) == 2
+    err = capsys.readouterr()
+    assert "no embedded quote was re-proved" in err.err
+
+
+def test_allow_missing_names_what_it_skipped(tmp_path, capsys):
+    _ledgers(tmp_path / "claims", {"okafor_2022"})
+    assert fe.main(["--bench", str(MINI_BENCH), "--claims-dir", str(tmp_path / "claims"),
+                    "--allow-missing"]) == 0
+    out = capsys.readouterr()
+    assert "sample-as-population" in out.out + out.err

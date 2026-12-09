@@ -47,18 +47,18 @@ def test_empty_passes(tmp_path):
 
 def test_unregistered_source_flagged(tmp_path):
     claims, content, register, inquiry = _paths(tmp_path)
-    _ledger(claims, "andersen_2020")
+    _ledger(claims, "lindqvist_2020")
     _register(content)                       # register exists but lists no sources
     problems = cs.selection_problems(claims, register, inquiry)
-    assert any("andersen_2020" in p and "unregistered" in p for p in problems)
+    assert any("lindqvist_2020" in p and "unregistered" in p for p in problems)
 
 
 def test_missing_field_flagged(tmp_path):
     claims, content, register, inquiry = _paths(tmp_path)
-    _ledger(claims, "andersen_2020")
-    _register(content, positions=[("natural-origin", "natural processes")],
-              sources=[("Andersen (2020)",
-                        [("Source", "andersen_2020"), ("Position", "natural-origin")])])
+    _ledger(claims, "lindqvist_2020")
+    _register(content, positions=[("agricultural-source", "natural processes")],
+              sources=[("Lindqvist (2020)",
+                        [("Source", "lindqvist_2020"), ("Position", "agricultural-source")])])
     problems = cs.selection_problems(claims, register, inquiry)
     assert any("Discovery" in p for p in problems)
     assert any("Rationale" in p for p in problems)
@@ -77,10 +77,10 @@ def test_phantom_source_flagged(tmp_path):
 
 def test_orphan_position_flagged(tmp_path):
     claims, content, register, inquiry = _paths(tmp_path)
-    _ledger(claims, "andersen_2020")
+    _ledger(claims, "lindqvist_2020")
     _register(content,
-              sources=[("Andersen (2020)",
-                        [("Source", "andersen_2020"), ("Discovery", "x"),
+              sources=[("Lindqvist (2020)",
+                        [("Source", "lindqvist_2020"), ("Discovery", "x"),
                          ("Rationale", "y"), ("Position", "undeclared")])])
     problems = cs.selection_problems(claims, register, inquiry)
     assert any("orphan position" in p for p in problems)
@@ -88,31 +88,31 @@ def test_orphan_position_flagged(tmp_path):
 
 def test_uncovered_position_flagged(tmp_path):
     claims, content, register, inquiry = _paths(tmp_path)
-    _ledger(claims, "andersen_2020")
+    _ledger(claims, "lindqvist_2020")
     _register(content,
-              positions=[("natural-origin", "n"), ("lab-origin", "l")],
-              sources=[("Andersen (2020)",
-                        [("Source", "andersen_2020"), ("Discovery", "x"),
-                         ("Rationale", "y"), ("Position", "natural-origin")])])
+              positions=[("agricultural-source", "n"), ("industrial-source", "l")],
+              sources=[("Lindqvist (2020)",
+                        [("Source", "lindqvist_2020"), ("Discovery", "x"),
+                         ("Rationale", "y"), ("Position", "agricultural-source")])])
     problems = cs.selection_problems(claims, register, inquiry)
-    assert any("lab-origin" in p and "empty side" in p for p in problems)
+    assert any("industrial-source" in p and "empty side" in p for p in problems)
 
 
 def test_uncovered_position_satisfied_by_gap(tmp_path):
     claims, content, register, inquiry = _paths(tmp_path)
-    _ledger(claims, "andersen_2020")
+    _ledger(claims, "lindqvist_2020")
     _register(content,
-              positions=[("natural-origin", "n"), ("lab-origin", "l")],
-              sources=[("Andersen (2020)",
-                        [("Source", "andersen_2020"), ("Discovery", "x"),
-                         ("Rationale", "y"), ("Position", "natural-origin")])],
-              gaps=["lab-origin — no primary lab-leak document ingested yet"])
+              positions=[("agricultural-source", "n"), ("industrial-source", "l")],
+              sources=[("Lindqvist (2020)",
+                        [("Source", "lindqvist_2020"), ("Discovery", "x"),
+                         ("Rationale", "y"), ("Position", "agricultural-source")])],
+              gaps=["industrial-source — no primary discharge permit ingested yet"])
     assert cs.selection_problems(claims, register, inquiry) == []
 
 
 def test_off_skips(tmp_path, monkeypatch, capsys):
     claims, content, register, inquiry = _paths(tmp_path)
-    _ledger(claims, "andersen_2020")
+    _ledger(claims, "lindqvist_2020")
     _register(content)
     assert _run_main(monkeypatch, claims, register, inquiry, "off") == 0
     assert "off" in capsys.readouterr().out
@@ -120,7 +120,7 @@ def test_off_skips(tmp_path, monkeypatch, capsys):
 
 def test_required_fails_warn_warns(tmp_path, monkeypatch):
     claims, content, register, inquiry = _paths(tmp_path)
-    _ledger(claims, "andersen_2020")
+    _ledger(claims, "lindqvist_2020")
     _register(content)                       # unregistered source → a problem
     assert _run_main(monkeypatch, claims, register, inquiry, "required") == 1
     assert _run_main(monkeypatch, claims, register, inquiry, "warn") == 0

@@ -17,13 +17,15 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "tools"))
-from check_citations import ledger_claim_id_sets   # (ordinals, **ID:** slugs) per ledger
+from ledger_md import claim_id_sets as ledger_claim_id_sets   # (ordinals, **ID:** slugs)
 from check_structure import parse_qid_refs          # **Addresses:**/**Crux-of:** qids
 from ledger_md import claim_blocks                  # the one reader of claim blocks
+from verify_quotes import extract_quotes             # the one reader of quotations
+from verify_quotes import ledger_paths
 
 
 def _ledgers(d: Path) -> list[Path]:
-    return [p for p in sorted(d.glob("*.md")) if p.stem != "TEMPLATE"]
+    return ledger_paths(d)
 
 
 def run_facts(run_dir: Path) -> tuple[set[str], dict[str, set[str]], set[str]]:
@@ -60,25 +62,14 @@ def _norm_quote(s: str) -> str:
 
 
 def run_quotes(run_dir: Path) -> set[str]:
-    """{"key:normquote"} over every blockquote span in the run.
+    """{"key:normquote"} over every quotation the quote check reads in the run.
 
     This is the SELECTION signal, independent of slug naming: a claim's true locus is
-    the span it lifted, not the slug a reader chose for it. Consecutive `>` lines are
-    joined into one span (a multi-line blockquote is one quote)."""
+    the span it lifted, not the slug a reader chose for it. Quotes come from
+    verify_quotes.extract_quotes, so a line in code or a comment never counts."""
     quotes: set[str] = set()
     for led in _ledgers(run_dir):
-        buf: list[str] = []
-        spans: list[str] = []
-        for line in led.read_text(encoding="utf-8", errors="ignore").splitlines():
-            m = _QUOTE_LINE.match(line)
-            if m:
-                buf.append(m.group(1))
-            elif buf:
-                spans.append(" ".join(buf))
-                buf = []
-        if buf:
-            spans.append(" ".join(buf))
-        for span in spans:
+        for span in extract_quotes(led)[0]:
             nq = _norm_quote(span)
             if nq:
                 quotes.add(f"{led.stem}:{nq}")
@@ -113,10 +104,10 @@ def compare(dir_a: Path, dir_b: Path) -> dict:
     # the grid yet, so it never masquerades as 1.0 for un-addressed corpora.
     locus_agreement = round(_jaccard(loci_a, loci_b), 3) if (loci_a or loci_b) else None
     return {
-        # The hierarchy, coarse -> fine: coverage_match (same sub-questions) >=
-        # selection_agreement (same spans, naming-independent) >= claim_agreement (same
-        # spans AND same slug). locus_agreement, when present, supersedes them all: same
-        # canonical coordinate, so only keep/drop can differ.
+        # Separate Jaccard scores, none bounding another: coverage_match over sub-question
+        # ids, selection_agreement over normalised spans (naming-independent),
+        # claim_agreement over claim addresses. locus_agreement, when present, compares
+        # canonical coordinates, so only keep/drop can differ.
         "locus_agreement": locus_agreement,
         "selection_agreement": round(_jaccard(quo_a, quo_b), 3),
         "claim_agreement": round(_jaccard(addr_a, addr_b), 3),

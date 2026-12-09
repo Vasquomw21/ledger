@@ -1,5 +1,5 @@
 # === SCRIPT: faithfulness_baseline — transparent detector for benchmark sanity ===
-# A deliberately small, inspectable detector for the faithfulness benchmark. It is
+# A deliberately small, inspectable detector for a faithfulness benchmark. It is
 # not a model and not a gate; it provides a reproducible baseline score so the
 # evaluation harness is exercised end-to-end. The rules look for common inflation
 # patterns: possibility -> certainty, non-exclusion -> likelihood, finding -> proof,
@@ -7,7 +7,8 @@
 # confirmation.
 # INPUTS : JSONL from faithfulness_eval.py --emit-blind.
 # OUTPUTS: verdict JSONL {id, verdict, rationale}.
-# Run    : python3 tools/faithfulness_eval.py --emit-blind | python3 tools/faithfulness_baseline.py
+# Run    : python3 tools/faithfulness_eval.py --bench B.jsonl --emit-blind \
+#              | python3 tools/faithfulness_baseline.py
 from __future__ import annotations
 
 import argparse

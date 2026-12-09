@@ -17,12 +17,12 @@ def _ledger(claims_dir, key, slug, quote):
     ]), encoding="utf-8")
 
 
-def _project(tmp_path, prose, *, rec_id="worobey-faithfulness", filename="finding.md"):
+def _project(tmp_path, prose, *, rec_id="okafor-faithfulness", filename="finding.md"):
     claims = tmp_path / "verified_claims"
     assess = tmp_path / "assessments"
-    _ledger(claims, "andersen_2020", "fcs", "we irrefutably show the site is engineered")
-    record = ar.build_record("rhetorical", rec_id, "andersen_2020:fcs",
-                             ["andersen_2020:fcs"], "irrefutably show", "20260613",
+    _ledger(claims, "lindqvist_2020", "dye", "we irrefutably show the dye was dumped")
+    record = ar.build_record("rhetorical", rec_id, "lindqvist_2020:dye",
+                             ["lindqvist_2020:dye"], "irrefutably show", "20260613",
                              claims_dir=claims)
     ar.write_record(record, assess_dir=assess)
     content = tmp_path / "content"
@@ -40,11 +40,11 @@ def _refs(tmp_path, prose, **kw):
 # ---- resolution -------------------------------------------------------------
 
 def test_a_reference_to_a_sealed_record_resolves_to_it(tmp_path):
-    refs = _refs(tmp_path, "The dispute [rec: worobey-faithfulness] contests it.\n")
+    refs = _refs(tmp_path, "The dispute [rec: okafor-faithfulness] contests it.\n")
     assert len(refs) == 1
     ref = refs[0]
     assert ref.resolved and ref.problem == ""
-    assert ref.record["id"] == "worobey-faithfulness"
+    assert ref.record["id"] == "okafor-faithfulness"
     assert ref.record["kind"] == "rhetorical"
     assert (ref.where, ref.line) == ("content/finding.md", 1)
 
@@ -55,17 +55,17 @@ def test_the_reported_line_is_the_markers_own(tmp_path):
 
 
 def test_a_reference_to_no_record_is_a_problem(tmp_path):
-    refs = _refs(tmp_path, "See [rec: banal-bat-relative].\n")
+    refs = _refs(tmp_path, "See [rec: unseen-upstream-source].\n")
     assert not refs[0].resolved
     assert "names no assessment record" in refs[0].problem
     assert ca.rec_ref_problems(refs) == [
-        "content/finding.md:1: [rec: banal-bat-relative] names no assessment record"]
+        "content/finding.md:1: [rec: unseen-upstream-source] names no assessment record"]
 
 
 def test_a_reference_to_an_unsealed_record_does_not_resolve(tmp_path):
     # Existence is not enough: an edited record must not answer a citation of it.
-    content, assess, claims = _project(tmp_path, "See [rec: worobey-faithfulness].\n")
-    path = assess / ca.RECORDS_DIR_NAME / "worobey-faithfulness.assess.json"
+    content, assess, claims = _project(tmp_path, "See [rec: okafor-faithfulness].\n")
+    path = assess / ca.RECORDS_DIR_NAME / "okafor-faithfulness.assess.json"
     record = json.loads(path.read_text(encoding="utf-8"))
     record["span"] = "a span nobody sealed"
     path.write_text(json.dumps(record, indent=2, sort_keys=True), encoding="utf-8")
@@ -76,11 +76,11 @@ def test_a_reference_to_an_unsealed_record_does_not_resolve(tmp_path):
 
 
 def test_an_ambiguous_id_resolves_to_nothing_rather_than_a_guess(tmp_path):
-    content, assess, claims = _project(tmp_path, "See [rec: worobey-faithfulness].\n")
+    content, assess, claims = _project(tmp_path, "See [rec: okafor-faithfulness].\n")
     records = assess / ca.RECORDS_DIR_NAME
     twin = json.loads(
-        (records / "worobey-faithfulness.assess.json").read_text(encoding="utf-8"))
-    (records / "worobey-faithfulness-copy.assess.json").write_text(
+        (records / "okafor-faithfulness.assess.json").read_text(encoding="utf-8"))
+    (records / "okafor-faithfulness-copy.assess.json").write_text(
         json.dumps(twin, indent=2, sort_keys=True), encoding="utf-8")
     refs = ca.resolve_rec_refs(content, records, claims, GATED, root=tmp_path)
     assert not refs[0].resolved
@@ -98,7 +98,7 @@ def test_a_malformed_marker_is_reported_not_skipped(tmp_path):
 
 
 def test_a_well_formed_marker_is_not_called_malformed(tmp_path):
-    refs = _refs(tmp_path, "See [rec:worobey-faithfulness] and [rec:  worobey-faithfulness ].\n")
+    refs = _refs(tmp_path, "See [rec:okafor-faithfulness] and [rec:  okafor-faithfulness ].\n")
     assert len(refs) == 2 and all(r.resolved for r in refs)
 
 
@@ -110,21 +110,21 @@ def test_a_marker_wrapped_onto_the_next_line_still_resolves(tmp_path):
     # the gate stays green. Wrapping is formatting, so the id survives it.
     refs = _refs(tmp_path,
                  "The step carries a sealed faithfulness dispute [rec:\n"
-                 "worobey-faithfulness]: the quote is narrower than the claim.\n")
+                 "okafor-faithfulness]: the quote is narrower than the claim.\n")
     assert len(refs) == 1, "a wrapped marker must not be invisible"
     assert refs[0].resolved and refs[0].problem == ""
-    assert refs[0].ref_id == "worobey-faithfulness"
+    assert refs[0].ref_id == "okafor-faithfulness"
 
 
 def test_a_wrapped_marker_reports_the_line_it_opens_on(tmp_path):
-    refs = _refs(tmp_path, "one\ntwo\nthree [rec:\nworobey-faithfulness] four\n")
+    refs = _refs(tmp_path, "one\ntwo\nthree [rec:\nokafor-faithfulness] four\n")
     assert refs[0].line == 3
 
 
 def test_a_line_break_inside_the_id_is_malformed_not_repaired(tmp_path):
     # Wrapped ONTO its own line is formatting; wrapped THROUGH the id is a broken address.
     # Rejoining it would invent an id the author never wrote.
-    refs = _refs(tmp_path, "See [rec: worobey-\nfaithfulness] here.\n")
+    refs = _refs(tmp_path, "See [rec: okafor-\nfaithfulness] here.\n")
     assert len(refs) == 1
     assert not refs[0].resolved
     assert "malformed reference" in refs[0].problem
@@ -134,9 +134,9 @@ def test_every_marker_in_wrapped_prose_is_seen(tmp_path):
     # The count is the point: the defect lost one of several markers, leaving the rest to
     # make the page look complete.
     refs = _refs(tmp_path,
-                 "First [rec: worobey-faithfulness] then a long clause that runs to the\n"
+                 "First [rec: okafor-faithfulness] then a long clause that runs to the\n"
                  "margin and wraps its second marker [rec:\n"
-                 "worobey-faithfulness] and a third [rec: worobey-faithfulness].\n")
+                 "okafor-faithfulness] and a third [rec: okafor-faithfulness].\n")
     assert len(refs) == 3, f"markers seen: {[r.ref_id for r in refs]}"
     assert all(r.resolved for r in refs)
 
@@ -144,10 +144,10 @@ def test_every_marker_in_wrapped_prose_is_seen(tmp_path):
 # ---- gating -----------------------------------------------------------------
 
 def test_ungated_prose_is_left_alone(tmp_path):
-    # Raw baseline material is captured model output, not authored claims: it cites
-    # things this project holds no record for, and that is the demonstration.
+    # Prose outside gated_paths is not the author's claim, so an unresolvable marker
+    # there is not the gate's business.
     refs = _refs(tmp_path, "Raw output citing [rec: nothing-real].\n",
-                 filename="baseline_research_raw.md")
+                 filename="scratch_notes.md")
     assert refs == []
 
 
@@ -173,12 +173,12 @@ def _config(tmp_path):
 
 
 def test_the_gate_blocks_an_unresolvable_reference_in_gated_prose(tmp_path, monkeypatch):
-    content, assess, claims = _project(tmp_path, "See [rec: banal-bat-relative].\n")
+    content, assess, claims = _project(tmp_path, "See [rec: unseen-upstream-source].\n")
     _config(tmp_path)
     assert _run(monkeypatch, tmp_path, content, assess, claims) == 1
 
 
 def test_the_gate_passes_a_resolvable_reference(tmp_path, monkeypatch):
-    content, assess, claims = _project(tmp_path, "See [rec: worobey-faithfulness].\n")
+    content, assess, claims = _project(tmp_path, "See [rec: okafor-faithfulness].\n")
     _config(tmp_path)
     assert _run(monkeypatch, tmp_path, content, assess, claims) == 0

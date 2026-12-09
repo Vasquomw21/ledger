@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 # `<indent><key>:<padding><value>`. Comment lines must be excluded before this runs: the
-# file's own commentary contains colons ("# ... (claim_ids: required, ...)"), so a
+# file's own commentary contains colons ("# ... (provenance: required, ...)"), so a
 # colon-first scan invents keys out of prose. parse_config skips `#` lines first too.
 KEY_LINE_RE = re.compile(r"^(?P<pre>[ \t]*(?P<key>[A-Za-z_][A-Za-z0-9_]*)[ \t]*:[ \t]*)"
                          r"(?P<rest>.*)$")
@@ -58,12 +58,12 @@ def scan(text: str) -> list[Line]:
 
 def malformed_lines(text: str) -> list[tuple[int, str]]:
     """(line number, raw) for every non-blank, non-comment line that is not a
-    declaration. `claim_ids required` — a dropped colon — is the case that matters: every
+    declaration. `provenance required` — a dropped colon — is the case that matters: every
     reader skips it, so the posture silently falls to its kernel default while the line
     still reads as a declaration to a human.
 
     Indented declarations ARE valid: parse_config strips before partitioning, so
-    `  claim_ids: required` is read by every gate and is not reported here."""
+    `  provenance: required` is read by every gate and is not reported here."""
     return [(i, raw) for i, raw in enumerate(text.split("\n"), 1)
             if raw.strip() and not raw.lstrip().startswith("#")
             and _parse_line(raw) is None]

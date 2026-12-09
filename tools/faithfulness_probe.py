@@ -26,30 +26,22 @@ from pathlib import Path
 
 import claim_graph as cg
 from assess_record import CLAIMS_DIR, ASSESS_DIR, RECORDS_DIR_NAME
-from check_assessment import (ASSESSED_EDGE_TYPES, covering_record,
-                              load_records, valid_edge_coverage)
+from check_assessment import (ASSESSED_EDGE_TYPES, covering_record, edge_key,
+                              valid_edge_coverage, valid_link_targets)
 
 
 def log_info(msg: str) -> None:
     print(f"[INFO] {msg}")
 
 
-def disputed_record_ids(records_dir: Path) -> set[str]:
-    """Record ids that at least one faithfulness record contests."""
-    disputed: set[str] = set()
-    for _stem, rec, _err in load_records(records_dir):
-        if rec and rec.get("kind") == "faithfulness":
-            disputed.update(str(d).lower() for d in (rec.get("disputes") or []))
-    return disputed
+def disputed_record_ids(records_dir: Path, claims_dir: Path = CLAIMS_DIR) -> set[str]:
+    """Record ids that a valid faithfulness record validly contests."""
+    return valid_link_targets(records_dir, claims_dir, "faithfulness")
 
 
-def passed_record_ids(records_dir: Path) -> set[str]:
-    """Edge record ids that at least one faithfulness-pass record reviews."""
-    passed: set[str] = set()
-    for _stem, rec, _err in load_records(records_dir):
-        if rec and rec.get("kind") == "faithfulness-pass":
-            passed.update(str(r).lower() for r in (rec.get("reviews") or []))
-    return passed
+def passed_record_ids(records_dir: Path, claims_dir: Path = CLAIMS_DIR) -> set[str]:
+    """Edge record ids that a valid faithfulness-pass record validly reviews."""
+    return valid_link_targets(records_dir, claims_dir, "faithfulness-pass")
 
 
 def _quote(claims_dir: Path, key: str, slug: str | None) -> str:
@@ -65,8 +57,8 @@ def probe(claims_dir: Path, assess_dir: Path) -> int:
     if not edges:
         log_info("no supports/rebuts edges yet — nothing to adversarially review.")
         return 0
-    disputed = disputed_record_ids(assess_dir / RECORDS_DIR_NAME)
-    passed = passed_record_ids(assess_dir / RECORDS_DIR_NAME)
+    disputed = disputed_record_ids(assess_dir / RECORDS_DIR_NAME, claims_dir)
+    passed = passed_record_ids(assess_dir / RECORDS_DIR_NAME, claims_dir)
     external_edge_records = valid_edge_coverage(assess_dir / RECORDS_DIR_NAME, claims_dir)
     disputed_count = passed_count = unreviewed = 0
     log_info(f"adversarial-faithfulness worklist — {len(edges)} supports/rebuts "
@@ -76,7 +68,7 @@ def probe(claims_dir: Path, assess_dir: Path) -> int:
         src = f"{e.originating_key}:{e.grounding or '?'}"
         tgt = e.target.render(e.originating_key)
         # Same covering rule as the gate — a dangling/wrong-kind [rec:] is not coverage.
-        rec_id = covering_record(tgt, src, e.rec, external_edge_records)
+        rec_id = covering_record(edge_key(e, claims_dir), e.rec, external_edge_records)
         quote = _quote(claims_dir, e.originating_key, e.grounding)
         print(f"  {src} --{e.edge_type}--> {tgt}")
         if quote:

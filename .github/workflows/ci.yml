@@ -52,7 +52,7 @@ jobs:
       - name: Assessment records (sealed + grounded + fresh)
         run: python3 tools/check_assessment.py
 
-      # Claim coverage (opt-in, graph_coverage:): every claim cited with a #ref has
+      # Claim coverage (opt-in, graph_coverage:): every claim a citation token names has
       # a role in the argument graph. No-op when off (the default).
       - name: Claim coverage (cited claims are situated)
         run: python3 tools/check_coverage.py
@@ -88,8 +88,15 @@ jobs:
       - name: Synthesis claims anchored (synthesis_claims)
         run: python3 tools/check_synthesis.py
 
-      - name: Install test extra
-        run: pip install -e ".[test]"
+      # A project copied from the kit may carry no pyproject.toml, so it installs the same pins
+      # directly; tests/test_ci_workflow.py keeps the two lists equal.
+      - name: Install test + intake deps
+        run: |
+          if [ -f pyproject.toml ]; then
+            pip install -e ".[test,intake]"
+          else
+            pip install "pytest>=9,<10" "beautifulsoup4>=4.15,<5" "lxml>=6.1,<7" "pypdf>=6.13,<7"
+          fi
 
       - name: Unit tests (enforcement layer; corpus-free fixtures)
         run: python -m pytest -q
