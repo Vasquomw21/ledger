@@ -65,6 +65,9 @@
   .note { fill: var(--muted); font: italic 400 14px var(--serif); text-anchor: middle;
     dominant-baseline: central; }
   .ah { fill: var(--muted); }
+  .tag { fill: var(--muted); font: 400 11px var(--mono); text-anchor: middle; dominant-baseline: central; }
+  .part.on .tag { fill: var(--accent); }
+  .part.bad .tag { fill: var(--bad); }
   .gates { margin: 26px 0 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 18px; font: 400 14px/1.4 var(--sans); }
   .gates div { border-top: 1px solid var(--rule); padding-top: 8px; }
@@ -156,6 +159,7 @@
   <header id="top">
     <h1>Ledger</h1>
     <p class="lede">In a configured project, every <code>[@key:ID]</code> citation in the files you gate must point to a quote that passed the quote check.</p>
+    <p class="lede">Each quote is bound by SHA-256 to its source file, the text extracted from it and the ledger that holds it. If any of the three changes, the next commit is blocked.</p>
     <p class="facts">Apache-2.0 · 0.3.0 · Python 3.10+</p>
   </header>
 
@@ -164,15 +168,20 @@
     <div class="walk">
     <figure class="flow" aria-labelledby="flow-cap">
       <figcaption id="flow-cap">Follow one quote</figcaption>
-      <svg class="flow-wide" viewBox="0 0 640 184" role="img" aria-label="In order: source file to extracted text; the quoted claim is copied from the extracted text into the quote ledger; the extracted text and the quoted claim both feed check and stamp; then the citation, which names the claim; then the commit.">
+      <svg class="flow-wide" viewBox="0 -16 640 200" role="img" aria-label="In order: the source file, hashed as source_sha256, to the extracted text, hashed as extract_sha256; the quoted claim is copied from the extracted text into the quote ledger, hashed as body_sha256; check and stamp binds the three hashes; then the citation, which names the claim; then the commit, which rechecks the hashes.">
         <defs><marker id="ah-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker></defs>
-        <g class="part" data-part="source"><rect class="bx" x="1" y="16" width="108" height="40" rx="2"/><text class="tx" x="55" y="36">Source file</text></g>
-        <g class="part" data-part="extract"><rect class="bx" x="129" y="16" width="116" height="40" rx="2"/><text class="tx" x="187" y="36">Extracted text</text></g>
+        <g class="part" data-part="source"><rect class="bx" x="1" y="16" width="108" height="40" rx="2"/><text class="tx" x="55" y="36">Source file</text>
+        <text class="tag" x="55" y="4">source_sha256</text></g>
+        <g class="part" data-part="extract"><rect class="bx" x="129" y="16" width="116" height="40" rx="2"/><text class="tx" x="187" y="36">Extracted text</text>
+        <text class="tag" x="187" y="4">extract_sha256</text></g>
         <g class="part" data-part="quote"><rect class="bx" x="129" y="104" width="116" height="40" rx="2"/><text class="tx" x="187" y="124">Quoted claim</text>
-        <text class="sub" x="109" y="124" style="text-anchor:end">Quote ledger</text></g>
-        <g class="part" data-part="check"><rect class="bx key" x="282" y="60" width="118" height="40" rx="2"/><text class="tx key" x="341" y="80">Check &amp; stamp</text></g>
+        <text class="sub" x="109" y="116" style="text-anchor:end">Quote ledger</text>
+        <text class="tag" x="109" y="134" style="text-anchor:end">body_sha256</text></g>
+        <g class="part" data-part="check"><rect class="bx key" x="282" y="60" width="118" height="40" rx="2"/><text class="tx key" x="341" y="80">Check &amp; stamp</text>
+        <text class="tag" x="341" y="112">binds the 3 hashes</text></g>
         <g class="part" data-part="cite"><rect class="bx" x="420" y="60" width="96" height="40" rx="2"/><text class="tx" x="468" y="80">Citation</text></g>
-        <g class="part" data-part="commit"><rect class="bx" x="536" y="60" width="103" height="40" rx="2"/><text class="tx" x="587" y="80">Commit</text></g>
+        <g class="part" data-part="commit"><rect class="bx" x="536" y="60" width="103" height="40" rx="2"/><text class="tx" x="587" y="80">Commit</text>
+        <text class="tag" x="587" y="112">rechecks hashes</text></g>
         <path class="ln" d="M109 36H127" marker-end="url(#ah-w)"/>
         <path class="ln" d="M187 56V102" marker-end="url(#ah-w)"/>
         <text class="note" x="181" y="84" style="text-anchor:end">copy</text>
@@ -183,15 +192,20 @@
         <path class="ln dash" d="M468 100V170H187V146" marker-end="url(#ah-w)"/>
         <text class="note" x="330" y="160">names</text>
       </svg>
-      <svg class="flow-narrow" viewBox="0 0 340 424" role="img" aria-label="In order: source file to extracted text; the quoted claim is copied from the extracted text into the quote ledger; the extracted text and the quoted claim both feed check and stamp; then the citation, which names the claim; then the commit.">
+      <svg class="flow-narrow" viewBox="0 0 340 424" role="img" aria-label="In order: the source file, hashed as source_sha256, to the extracted text, hashed as extract_sha256; the quoted claim is copied from the extracted text into the quote ledger, hashed as body_sha256; check and stamp binds the three hashes; then the citation, which names the claim; then the commit, which rechecks the hashes.">
         <defs><marker id="ah-n" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker></defs>
-        <g class="part" data-part="source"><rect class="bx" x="30" y="2" width="160" height="40" rx="2"/><text class="tx" x="110" y="22">Source file</text></g>
-        <g class="part" data-part="extract"><rect class="bx" x="30" y="70" width="160" height="40" rx="2"/><text class="tx" x="110" y="90">Extracted text</text></g>
+        <g class="part" data-part="source"><rect class="bx" x="30" y="2" width="160" height="40" rx="2"/><text class="tx" x="110" y="22">Source file</text>
+        <text class="tag" x="200" y="22" style="text-anchor:start">source_sha256</text></g>
+        <g class="part" data-part="extract"><rect class="bx" x="30" y="70" width="160" height="40" rx="2"/><text class="tx" x="110" y="90">Extracted text</text>
+        <text class="tag" x="200" y="90" style="text-anchor:start">extract_sha256</text></g>
         <g class="part" data-part="quote"><rect class="bx" x="30" y="150" width="160" height="40" rx="2"/><text class="tx" x="110" y="170">Quoted claim</text>
-        <text class="sub" x="200" y="160" style="text-anchor:start">Quote ledger</text></g>
-        <g class="part" data-part="check"><rect class="bx key" x="30" y="240" width="160" height="40" rx="2"/><text class="tx key" x="110" y="260">Check &amp; stamp</text></g>
+        <text class="sub" x="200" y="155" style="text-anchor:start">Quote ledger</text>
+        <text class="tag" x="200" y="170" style="text-anchor:start">body_sha256</text></g>
+        <g class="part" data-part="check"><rect class="bx key" x="30" y="240" width="160" height="40" rx="2"/><text class="tx key" x="110" y="260">Check &amp; stamp</text>
+        <text class="tag" x="200" y="260" style="text-anchor:start">binds 3 hashes</text></g>
         <g class="part" data-part="cite"><rect class="bx" x="30" y="310" width="160" height="40" rx="2"/><text class="tx" x="110" y="330">Citation</text></g>
-        <g class="part" data-part="commit"><rect class="bx" x="30" y="380" width="160" height="40" rx="2"/><text class="tx" x="110" y="400">Commit</text></g>
+        <g class="part" data-part="commit"><rect class="bx" x="30" y="380" width="160" height="40" rx="2"/><text class="tx" x="110" y="400">Commit</text>
+        <text class="tag" x="200" y="400" style="text-anchor:start">rechecks hashes</text></g>
         <path class="ln" d="M110 42V68" marker-end="url(#ah-n)"/>
         <path class="ln" d="M30 90H10V214H110"/>
         <path class="ln" d="M110 110V148" marker-end="url(#ah-n)"/>
@@ -199,34 +213,36 @@
         <path class="ln" d="M110 190V238" marker-end="url(#ah-n)"/>
         <path class="ln" d="M110 280V308" marker-end="url(#ah-n)"/>
         <path class="ln" d="M110 350V378" marker-end="url(#ah-n)"/>
-        <path class="ln dash" d="M190 330H320V182H192" marker-end="url(#ah-n)"/>
+        <path class="ln dash" d="M190 330H320V185H192" marker-end="url(#ah-n)"/>
         <text class="note" x="255" y="320">names</text>
       </svg>
       <dl class="gates">
-        <div><dt>Claude Code</dt><dd>Citation check</dd></div>
-        <div><dt>Commit hook, when enabled</dt><dd>Quote and citation checks</dd></div>
-        <div><dt>GitHub CI</dt><dd>Checks stamps without source files</dd></div>
+        <div><dt>Claude Code</dt><dd>Checks citations as it writes</dd></div>
+        <div><dt>Commit hook, when enabled</dt><dd>Re-hashes every source, extract and ledger; reruns the quote check</dd></div>
+        <div><dt>GitHub CI</dt><dd>Has no sources: recomputes each ledger's hash and checks it against the stamp and run record</dd></div>
       </dl>
     </figure>
     <ol class="walk-steps" aria-label="Follow one quote, step by step">
       <li data-on="source">
-        <h3>1 · Open the source</h3>
-        <p>Open the local excerpt of Sandve et al. (2013), Rule 2.</p>
+        <h3>1 · Add the source</h3>
+        <p>Add the local excerpt of Sandve et al. (2013), Rule 2. Its ledger will record <code>source_sha256</code>, the SHA-256 of the file's bytes, with where it came from: file, version, retrieval date and DOI.</p>
         <p class="meta"><code>fetch_paper.sh</code> downloads a source from open sources, or you add the file. Excerpt: <a href="https://doi.org/10.1371/journal.pcbi.1003285">doi:10.1371/journal.pcbi.1003285</a>, CC BY 4.0.</p>
       </li>
       <li data-on="extract">
         <h3>2 · Extract the text</h3>
-        <p><code>extract_text.py</code> makes the source text searchable by the quote checker.</p>
+        <p><code>extract_text.py</code> writes the text the quote checker searches, and beside it a record of the source's hash, the extract's hash and the extractor's version.</p>
+        <p class="meta">The extract is derived, never typed: step 4 extracts the source again and compares.</p>
       </li>
       <li data-on="quote">
         <h3>3 · Save the quote</h3>
         <p>Find the passage in the extracted text and copy it into <code>sandve_2013.md</code>, the ledger for this document, as the claim <code>prefer-programs</code>:</p>
         <blockquote>&ldquo;Whenever possible, rely on the execution of programs instead of manual procedures to modify data.&rdquo;</blockquote>
+        <p class="meta">The stamp will record <code>body_sha256</code>, the hash of the ledger's text below its header.</p>
       </li>
       <li data-on="check">
         <h3>4 · Check &amp; stamp</h3>
-        <p><code>verify_quotes.py --stamp</code> checks the saved quote against the extract and saves the result in the ledger.</p>
-        <p class="meta">Case, spacing and punctuation ignored; each number must match whole, with its decimal point, sign and comparison marks.</p>
+        <p><code>verify_quotes.py --stamp</code> checks the quote against the extract, extracts the source again and refuses to stamp unless the result matches the extract byte for byte. The stamp then binds <code>source_sha256</code>, <code>extract_sha256</code> and <code>body_sha256</code> to the result and the version of the matching rules.</p>
+        <p class="meta">A run record beside the ledger holds the command, the toolchain, a hash of the output and who ran it, sealed by its own hash. Matching: case, spacing and punctuation ignored; each number must match whole, with its decimal point, sign and comparison marks.</p>
       </li>
       <li data-on="cite">
         <h3>5 · Cite the claim</h3>
@@ -235,15 +251,28 @@
       <li data-on="commit">
         <h3>6 · Commit passes</h3>
         <p>With the hook enabled (<code>git config core.hooksPath .githooks</code>), commit the note and its ledger.</p>
-        <p class="meta">In a configured project the hook blocks a commit if a citation names no quoted claim, a quote fails its check, or the ledger lacks a valid stamp. The checks also run elsewhere: Claude Code checks citations as it writes, and GitHub CI checks stamps without the source files.</p>
+        <p class="meta">In a configured project every commit re-hashes each source, extract and ledger, compares them with the stamp and reruns the quote check. It blocks the commit if a hash has changed, a quote fails, or a citation names no quoted claim.</p>
       </li>
       <li data-bad="quote check commit">
-        <h3>7 · One letter blocks the next commit</h3>
-        <p>Change <code>programs</code> to <code>progrxms</code> in the saved quote, stage the ledger and commit again. The changed passage fails the quote check, and the commit is blocked.</p>
+        <h3>7 · Change the quote: blocked</h3>
+        <p>Change <code>programs</code> to <code>progrxms</code> in the saved quote and commit. The quote fails its check, <code>body_sha256</code> no longer matches the stamp, and the commit is blocked.</p>
         <p class="meta">The citation itself is unchanged. It still names the claim, and the claim's quote no longer matches the source.</p>
         <p class="cmp"><span class="lab">Saved quote</span>&ldquo;Whenever possible, rely on the execution of progr<mark class="bad">x</mark>ms instead of manual procedures to modify data.&rdquo;</p>
         <p class="cmp"><span class="lab">Extracted text</span>Whenever possible, rely on the execution of progr<mark>a</mark>ms instead of manual procedures to modify data.</p>
         <p class="cmp"><span class="lab">Citation, unchanged</span><code>[@sandve_2013:prefer-programs]</code></p>
+      </li>
+      <li data-bad="extract check commit">
+        <h3>8 · Change the extract: blocked</h3>
+        <p>Replace the extracted text, by hand or with another tool's output, and commit. The check reports <code>extract_sha256 stale</code>, and the commit is blocked.</p>
+      </li>
+      <li data-bad="source check commit">
+        <h3>9 · Change the source: blocked</h3>
+        <p>Alter one byte of the source file, or swap in another edition, and commit. The check reports <code>source_sha256 stale</code>, and the commit is blocked.</p>
+      </li>
+      <li data-on="source extract check">
+        <h3>10 · Accept a change on purpose</h3>
+        <p>Run <code>extract_text.py</code> and <code>verify_quotes.py --stamp</code> again. The extract is rebuilt from the source, and the commit passes only if every quote still matches the new text. The diff shows the old and new hashes, and git keeps the old ones.</p>
+        <p class="meta">A kit upgrade that changes the extractor marks older extracts as made by an older extractor; they are refused until made again from the source.</p>
       </li>
     </ol>
     </div>
@@ -263,6 +292,7 @@
       <li>Checked: in a configured project, that each <code>[@key:ID]</code> citation points to a quote that passed the quote check.</li>
       <li class="no">Not checked: that the source is right, the sources complete, the quote fairly used, the conclusion true.</li>
       <li class="no">In CI the sources are absent: the stamps are checked, not the quotes.</li>
+      <li class="no">With a source file absent, its quotes are checked against the extract alone, and the report says the source was not re-hashed.</li>
       <li><a href="https://github.com/Vasquomw21/ledger/blob/main/docs/integrity_framework.md#how-the-quote-check-matches">Exact matching rules</a></li>
     </ul>
   </section>
