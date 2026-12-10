@@ -253,6 +253,12 @@ What it does not check:
 - **Superscripts and subscripts.** In an HTML extract these become separate text, so an exponent
   and a subscript read alike (`10 3`), and a digit that a browser copy glues to the number before
   it (`103` for `10<sup>3</sup>`) must be quoted as a separate number.
+- **Numbers a PDF's text layer flattens.** A PDF extract often loses the layout of a printed
+  number: an exponent or subscript joins the digits before it (`2⁵³` reads `253`, `κ²` reads
+  `κ2`), and a stacked fraction can come out as other characters (`1/2` reads `1 =2`). A quote
+  that copies the printed form then fails, since `2⁵³` is not `253`. Quote such a number as the
+  extract reads it, or leave it out with an ellipsis and give the printed form in the claim's
+  Location line.
 - **Layout outside the extract.** Display set by CSS, and the whitespace inside PDF units, can
   differ from the extracted text. Unit checks on coarse PDF manifests remain advisory.
 - **Numeral glyphs.** These compare as written. A passage found only as glyphs is `SKIP`, and its

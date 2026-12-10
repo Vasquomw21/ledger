@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Documentation
+
+- A PDF's text layer can flatten a printed exponent, subscript or fraction (`2⁵³` reads `253`),
+  and the quote check then refuses a quote that copies the printed form. Quote such a number as
+  the extract reads it, or leave it out with an ellipsis; see `docs/integrity_framework.md`,
+  "Numbers a PDF's text layer flattens".
+
 ## 0.3.0
 
 Ledger now ships the tool and no subject data. You apply it to your own sources; the kit carries
