@@ -29,6 +29,7 @@
 #     [--author surname] [--year YYYY] [--email addr]
 #
 # Exit 0 prints the output path on stdout. Exit 1 prints a reason on stderr.
+# An existing --out file is never replaced: the script exits 1 before any request.
 
 set -euo pipefail
 
@@ -82,6 +83,7 @@ fi
 
 [ -z "$OUT" ] && die "missing --out"
 [ -z "$DOI$PMCID$TITLE" ] && die "need at least one of --doi / --pmcid / --title"
+[ -e "$OUT" ] && die "$OUT already exists; move it aside to fetch again"
 
 # Strip leading "PMC" from PMCID if present
 PMCID="${PMCID#PMC}"
@@ -156,7 +158,8 @@ validate() {
     # contributions. Three hits separates citer from primary.
     if [ -n "$AUTHOR" ]; then
       local author_hits
-      author_hits="$(grep -ciF "$AUTHOR" "$f" 2>/dev/null || echo 0)"
+      # grep -c prints 0 itself when nothing matches, then exits 1.
+      author_hits="$(grep -ciF "$AUTHOR" "$f" 2>/dev/null || true)"
       if [ "${author_hits:-0}" -lt 3 ]; then
         log "validate: author '$AUTHOR' appears only ${author_hits:-0} times (<3; likely citer not primary)"
         return 1
@@ -187,7 +190,11 @@ try_url() {
     return 1
   fi
   if validate "$tmp"; then
-    mv "$tmp" "$OUT"
+    if [ -e "$OUT" ]; then
+      rm -f "$tmp"
+      die "$OUT appeared during the run; it is not replaced"
+    fi
+    mv -n "$tmp" "$OUT"
     log "SUCCESS -> $OUT"
     echo "$OUT"
     return 0

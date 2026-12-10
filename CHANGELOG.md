@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Fixed
+
+- `literature/fetch_paper.sh` accepted a paper that did not contain the `--author` surname at
+  all: the zero count broke the comparison, and the check passed. Such a paper is now rejected.
+- `literature/fetch_paper.sh` replaced an existing file at `--out`. It now exits 1 before any
+  request when that file exists, and refuses to save over one that appears during the run.
+  To fetch a source again, move the held copy aside first.
+
 ### Documentation
 
 - A PDF's text layer can flatten a printed exponent, subscript or fraction (`2⁵³` reads `253`),
