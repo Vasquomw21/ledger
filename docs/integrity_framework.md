@@ -94,6 +94,11 @@ are progressively matters of judgement.
   proves the prose's *interpretation* is faithful — faithful use stays judgement (the dispute is a
   recorded challenge, the rate is a detector's hit-rate on the benchmark it was given, neither is a
   verdict). The ceiling is lowered and can be quantified, not removed.
+- **The wrong-paper check is a proxy.** When a DOI is given, `fetch_paper.sh` accepts a download
+  that contains the DOI anywhere, so a paper citing the target, with the DOI in its reference list,
+  is saved as the target. Without a DOI it requires the title's words and, with `--author`, three
+  mentions of the surname. A quote taken from the wrong paper is then checked against that paper
+  and can pass. Check the saved file's title page before quoting it.
 - **The two most damaging failures are nearly uncovered.** Selection bias (layer 2) and unsupported
   inference (layer 4) are worse than a fabricated quote because they are *invisible*: every
   individual citation checks out, yet the corpus is skewed or the conclusion does not follow. For
