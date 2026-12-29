@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Changed: the download ladder (`literature/fetch_paper.sh`)
+
+- `--url ADDRESS` names a copy you have already found. It is tried first, under the same identity
+  checks as any other copy, and needs `--doi` or `--title` beside it.
+- A file that does not print the DOI is no longer refused outright when you give both `--title`
+  and `--author`: the title and author checks then decide together. With either one missing it is
+  refused as before.
+- A `--out` whose folder does not exist is refused before anything is downloaded.
+- A download that cannot be moved into place now fails and says where the paper is, where it used
+  to report success.
+- When the DuckDuckGo search yields no result links, the warning says that it asked for a human
+  check or changed its layout.
+
 ### Changed: the quote check (verifier 5)
 
 - A quote is compared with its extract as grapheme groups, and the comparison now keeps letters

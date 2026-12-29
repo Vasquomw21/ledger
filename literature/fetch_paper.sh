@@ -7,6 +7,7 @@
 # papers that only needed a browser User-Agent header or a fallback URL.
 #
 # This script tries, in order:
+#       A copy the caller has already found (--url), checked like any other
 #   1.  PMC direct body HTML (if PMCID is known)
 #   1b. DOI -> PMCID via the NCBI ID converter, then PMC. Many "paywalled" papers
 #       (JAMA, AJCN, …) have a free NIH author-manuscript in PMC under a PMCID the
@@ -26,7 +27,12 @@
 # Usage:
 #   literature/fetch_paper.sh --out literature/<key>.html \
 #     [--doi DOI] [--pmcid PMCID] [--title "Paper title"] \
-#     [--author surname] [--year YYYY] [--email addr]
+#     [--author surname] [--year YYYY] [--email addr] [--url address]
+#
+# --url names a copy the caller has already found. It is tried first and needs
+# --doi or --title to be checked against. A file that does not print the DOI is
+# accepted only when --title and --author are both given and both pass. The
+# folder of --out must already exist.
 #
 # Exit 0 prints the output path on stdout. Exit 1 prints a reason on stderr.
 # An existing --out file is never replaced: the script exits 1 before any request.
@@ -43,6 +49,7 @@ TITLE=""
 AUTHOR=""
 YEAR=""
 OUT=""
+FOUND_URL=""
 # No baked-in default: Unpaywall asks for a contact email, and a public starter
 # kit must not ship the author's. Three sources, in precedence order: the
 # UNPAYWALL_EMAIL env var, the --email flag, then unpaywall_email: in
@@ -62,6 +69,7 @@ while [ $# -gt 0 ]; do
     --year)   YEAR="$2"; shift 2 ;;
     --out)    OUT="$2"; shift 2 ;;
     --email)  EMAIL="$2"; shift 2 ;;
+    --url)    FOUND_URL="$2"; shift 2 ;;
     *) die "unknown arg: $1" ;;
   esac
 done
@@ -83,7 +91,13 @@ fi
 
 [ -z "$OUT" ] && die "missing --out"
 [ -z "$DOI$PMCID$TITLE" ] && die "need at least one of --doi / --pmcid / --title"
+[ -d "$(dirname "$OUT")" ] || die "the folder $(dirname "$OUT") does not exist; create it first"
 [ -e "$OUT" ] && die "$OUT already exists; move it aside to fetch again"
+# A PMCID takes no part in the identity check, so on its own it would let any
+# copy at a caller's address through.
+if [ -n "$FOUND_URL" ] && [ -z "$DOI$TITLE" ]; then
+  die "--url needs --doi or --title to check the copy against"
+fi
 
 # Strip leading "PMC" from PMCID if present
 PMCID="${PMCID#PMC}"
@@ -122,18 +136,30 @@ validate() {
   fi
   # Identity check. For web-search rungs we must guard against the downloader
   # returning an unrelated paper whose text happened to pass size + sentinel
-  # checks. If DOI is given, it must appear verbatim in the file. Otherwise
-  # at least two of the three longest non-stopword title tokens (length >= 5)
-  # must appear. PDFs are binary so this works only when they contain
-  # embedded text metadata, which is usually the case for publisher PDFs.
+  # checks. A file that prints the given DOI passes; without a DOI the title
+  # and author checks decide. PDFs are binary so this works only when they
+  # contain embedded text metadata, which is usually the case for publisher
+  # PDFs.
+  local by_title="" unprinted=""
   if [ -n "$DOI" ]; then
     # Case-insensitive literal DOI search (no regex metachar escaping needed
     # for typical DOIs, which contain only letters, digits, / . and -).
-    if ! grep -qiF "$DOI" "$f"; then
+    grep -qiF "$DOI" "$f" || unprinted=1
+  elif [ -n "$TITLE" ]; then
+    by_title=1
+  fi
+  if [ -n "$unprinted" ]; then
+    # Older papers and authors' own copies often print no identifier. The title
+    # and the author then decide together: a paper that only cites the target
+    # can hold its title.
+    if [ -z "$TITLE" ] || [ -z "$AUTHOR" ]; then
       log "validate: DOI $DOI not found in file (likely wrong paper)"
       return 1
     fi
-  elif [ -n "$TITLE" ]; then
+    log "validate: DOI $DOI not found in file; the title and author decide"
+    by_title=1
+  fi
+  if [ -n "$by_title" ]; then
     # Hardened title validation: an earlier "≥2 long-token" rule accepted
     # papers that merely CITE the target — a citing paper shares a few title
     # words but is not the paper itself. New rule: require at least 4 of the
@@ -152,6 +178,12 @@ validate() {
       total=$((total + 1))
       if grep -qiF "$t" "$f"; then hits=$((hits + 1)); fi
     done <<<"$tokens"
+    # A title with no long word matches any file, so it cannot stand in for a
+    # missing DOI.
+    if [ -n "$unprinted" ] && [ "$total" -eq 0 ]; then
+      log "validate: the title has no word long enough to check"
+      return 1
+    fi
     # If AUTHOR supplied, require the surname to appear AT LEAST 3 TIMES —
     # citing papers usually mention the author once in references; the
     # actual paper has the name in header + byline + running head + author
@@ -194,7 +226,7 @@ try_url() {
       rm -f "$tmp"
       die "$OUT appeared during the run; it is not replaced"
     fi
-    mv -n "$tmp" "$OUT"
+    mv -n "$tmp" "$OUT" || die "$OUT could not be written; the paper is at $tmp"
     log "SUCCESS -> $OUT"
     echo "$OUT"
     return 0
@@ -202,6 +234,11 @@ try_url() {
   rm -f "$tmp"
   return 1
 }
+
+# ----- A copy the caller has already found -----
+if [ -n "$FOUND_URL" ]; then
+  if try_url "$FOUND_URL"; then exit 0; fi
+fi
 
 # ----- Rung 1: PMC direct -----
 if [ -n "$PMCID" ]; then
@@ -339,7 +376,7 @@ if [ -n "$TITLE" ]; then
     rm -f "$ddg_html"
     if [ -z "$pdf_list" ]; then
       if [ "$has_uddg" = no ]; then
-        log "[warning] DuckDuckGo layout changed — no uddg= redirects parsed; this rung is stale"
+        log "[warning] DuckDuckGo: no uddg= redirects parsed — it asked for a human check, or its layout changed"
       else
         log "[warning] DuckDuckGo: results parsed but no open PDF mirror found"
       fi

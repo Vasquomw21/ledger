@@ -114,3 +114,88 @@ def test_existing_download_is_left_untouched_and_nothing_is_fetched(tmp_path):
     assert "already exists" in result.stderr
     assert out.read_bytes() == b"the copy already held"
     assert calls(log) == []
+
+
+def fetch(folder: Path, fixtures: dict[str, bytes],
+          *args: str) -> tuple[subprocess.CompletedProcess, list[dict], Path]:
+    """Run the ladder in its own folder, returning the result, curl calls and --out path."""
+    folder.mkdir(exist_ok=True)
+    env, log = make_env(folder, fixtures)
+    out = folder / "p.html"
+    return run_ladder(env, "--out", str(out), *args), calls(log), out
+
+
+def test_a_copy_the_caller_found_is_tried_first_and_checked_like_any_other(tmp_path):
+    doi, found = "10.9999/found", "https://people.example.edu/survey.pdf"
+    for name, body, saved in (("right", f"doi:{doi} {PADDING}", True),
+                              ("wrong", f"Another paper {PADDING}", False)):
+        result, made, out = fetch(tmp_path / name, {"people.example.edu": body.encode()},
+                                  "--doi", doi, "--url", found)
+        assert made and made[0]["url"] == found, result.stderr
+        assert out.exists() is saved, result.stderr
+        assert (len(made) == 1) is saved, "a refused copy leaves the other rungs to run"
+
+
+def test_a_found_copy_needs_a_doi_or_a_title_to_be_checked_against(tmp_path):
+    found = "https://people.example.edu/survey.pdf"
+    for name, identifier in (("none", []), ("pmcid", ["--pmcid", "PMC1234567"])):
+        result, made, out = fetch(tmp_path / name, {"people.example.edu": PADDING.encode()},
+                                  *identifier, "--url", found)
+        assert result.returncode == 1 and "unknown arg" not in result.stderr, result.stderr
+        assert made == [] and not out.exists()
+
+
+def test_a_paper_that_prints_no_doi_is_accepted_by_title_and_author(tmp_path):
+    doi = "10.9999/unprinted"
+    result, _, out = fetch(tmp_path / "p", {f"doi.org/{doi}": paper_body(3)},
+                           "--doi", doi, "--title", TITLE, "--author", "Okonkwo")
+    assert result.returncode == 0, result.stderr
+    assert "the title and author decide" in result.stderr
+    assert out.read_bytes() == paper_body(3)
+
+
+def test_a_paper_that_prints_no_doi_is_refused_when_title_and_author_cannot_both_vouch(tmp_path):
+    doi = "10.9999/unprinted"
+    other = "\n".join(["Okonkwo and colleagues"] * 3 + [PADDING]).encode()
+    cases = {"no_author": (paper_body(3), ["--title", TITLE]),
+             "no_title": (paper_body(3), ["--author", "Okonkwo"]),
+             "citing": (paper_body(1), ["--title", TITLE, "--author", "Okonkwo"]),
+             "other_title": (other, ["--title", TITLE, "--author", "Okonkwo"]),
+             "wordless_title": (other, ["--title", "On the DNA of an ape",
+                                        "--author", "Okonkwo"])}
+    for name, (body, named) in cases.items():
+        result, _, out = fetch(tmp_path / name, {f"doi.org/{doi}": body}, "--doi", doi, *named)
+        assert result.returncode == 1 and not out.exists(), name
+        if name in ("no_author", "no_title"):
+            assert f"DOI {doi} not found in file (likely wrong paper)" in result.stderr, name
+
+
+def test_a_missing_output_folder_is_refused_before_anything_is_fetched(tmp_path):
+    doi = "10.9999/folder"
+    env, log = make_env(tmp_path, {f"doi.org/{doi}": f"{doi} {PADDING}".encode()})
+    result = run_ladder(env, "--out", str(tmp_path / "absent" / "p.html"), "--doi", doi)
+    assert result.returncode == 1 and "does not exist" in result.stderr, result.stderr
+    assert "SUCCESS" not in result.stderr and calls(log) == []
+
+
+def test_a_paper_that_cannot_be_saved_is_not_reported_as_saved(tmp_path):
+    doi = "10.9999/locked"
+    env, _ = make_env(tmp_path, {f"doi.org/{doi}": f"{doi} {PADDING}".encode()})
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0o555)
+    result = run_ladder(env, "--out", str(locked / "p.html"), "--doi", doi)
+    locked.chmod(0o755)
+    assert result.returncode == 1 and "the paper is at" in result.stderr, result.stderr
+    assert "SUCCESS" not in result.stderr and result.stdout.strip() == ""
+    kept = Path(result.stderr.split("the paper is at ")[1].split()[0])
+    assert kept.read_bytes() == f"{doi} {PADDING}".encode()
+
+
+def test_a_search_page_without_result_links_is_reported_as_a_check_or_a_new_layout(tmp_path):
+    linked = b'<a href="/l/?uddg=https%3A%2F%2Fexample.org%2Fabout">about</a>'
+    for name, page, said in (("blocked", b"<html>are you human</html>", "asked for a human check"),
+                             ("no_pdf", linked, "results parsed but no open PDF mirror found")):
+        result, _, _ = fetch(tmp_path / name, {"duckduckgo.com": page}, "--title", TITLE)
+        assert result.returncode == 1 and said in result.stderr, result.stderr
+        assert ("human check" in result.stderr) is (name == "blocked")
