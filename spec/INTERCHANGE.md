@@ -43,8 +43,9 @@ Authored prose cites a claim by its address in brackets: `[@sandve_2013:prefer-p
 - `key` and `slug` use the edge grammar's characters (§3): letters, digits, `_` and `-`. They are
   matched lower-cased. The key names exactly `literature/verified_claims/<key>.md`; the slug must
   be a declared `**ID:**` of one claim in it — a positional `cN` names no claim unless a claim
-  declares it — and that claim must carry a quotation with an ellipsis-separated span of at least
-  25 normalised letters and digits, the shortest the quote check asserts (§2).
+  declares it — and that claim must carry a quotation with an ellipsis-separated span asserting
+  at least 25 characters (its letters of any script, ASCII digits and other numerals; accents and
+  currency signs not counted), the shortest the quote check asserts (§2).
 - One token names one claim. Several claims are cited by adjacent tokens:
   `[@okafor_2018:fast][@mwangi_2021:slow]`. There is no prefix, locator or narrative form.
 - Every token in a gated document is checked, wherever it stands: a checker reads no Markdown
@@ -93,7 +94,11 @@ A ledger is a Markdown file whose claims are `## Claim` blocks. The minimum a co
   quote. Any other blockquote line is an editorial note, including one that quotes a
   phrase mid-line. The quote check (`verify_quotes.py`) checks each quote against the source under
   the rules in [`docs/integrity_framework.md`](../docs/integrity_framework.md#how-the-quote-check-matches):
-  case, spacing and punctuation are ignored, except beside a number. A quote span that holds a
+  letters of every script with their accents and other combining marks, digits and other
+  numerals, and currency signs are compared, while case, spacing and punctuation are ignored,
+  except beside a number. A ledger whose source is `.html`, `.htm` or `.xml` is read in HTML mode;
+  any other in PDF mode, where an accent the PDF printed before its letter is joined to it in quote
+  and extract alike. A quote span that holds a
   numeral is checked in the extract's own text: its numbers must be whole and equal to the
   source's; the marks from a fixed set (signs, comparators, `%`, `‰`, `‱`, `/`, `×`, `÷`, `·`,
   `^`) between each number and its neighbouring letters or digits must agree, other punctuation
@@ -102,7 +107,7 @@ A ledger is a Markdown file whose claims are `## Claim` blocks. The minimum a co
   an `=` before a span that starts at its value); and a number at either end must not be carried
   on in the source, on the same line, by a joining mark and a further number, checked at the start
   only when no compared mark comes before the span's first number. `--stamp` records these rules as
-  `verifier_version` 4.
+  `verifier_version` 5.
 - A ledger carries no code example and no raw HTML: no fence (backticks or tildes) at any depth,
   inside a list or blockquote included, and no HTML tag at the start of a line, except a top-level
   `<!-- … -->` comment, whose contents are never read. The quote check fails such a ledger, and a

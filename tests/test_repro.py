@@ -3,6 +3,8 @@
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "tools"))
 import repro
@@ -112,3 +114,27 @@ def test_misattribution_is_caught(tmp_path):
     m = repro.compare(a, b)
     # shared slugs by locus: t1-1 (same key), t2-1 (reyes vs chen) → 1/2
     assert m["attribution_match"] == 0.5
+
+
+def diagonal(n: int) -> set[tuple[str, str]]:
+    """Edges (l[i], r[i]) and, for i > 0, (l[i], r[i-1]), named so sorted order follows i:
+    a graph whose maximum matching is n and whose augmenting paths run the whole chain."""
+    left = [f"l{i:05d}" for i in range(n)]
+    right = [f"r{i:05d}" for i in range(n)]
+    return ({(left[i], right[i]) for i in range(n)}
+            | {(left[i], right[i - 1]) for i in range(1, n)})
+
+
+@pytest.mark.parametrize("n", [100, 1100, 5000])
+def test_max_matching_on_a_long_diagonal_matches_every_selection(n):
+    assert repro.max_matching(diagonal(n)) == n
+
+
+@pytest.mark.parametrize("edges, size", [
+    (set(), 0),
+    ({("a", "x"), ("a", "y"), ("b", "x")}, 2),
+    ({("a", "x"), ("b", "x"), ("c", "x")}, 1),
+    ({("a", "x"), ("a", "y"), ("b", "y"), ("b", "z"), ("c", "x")}, 3),
+])
+def test_max_matching_finds_the_maximum_where_a_greedy_choice_would_not(edges, size):
+    assert repro.max_matching(edges) == size

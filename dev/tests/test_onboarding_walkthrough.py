@@ -132,9 +132,9 @@ def test_walkthrough_verifies_stamps_cites_and_commits(walked):
     raw = (walked / "literature" / f"{KEY}.html").read_bytes()
     assert stamp["verified_verdict"] == "pass"
     assert stamp["source_sha256"] == hashlib.sha256(raw).hexdigest()
-    assert stamp["verifier_version"] == "4"
+    assert stamp["verifier_version"] == "5"
     record = json.loads(_run_record(walked).read_text(encoding="utf-8"))
-    assert record["verifier_version"] == "4"
+    assert record["verifier_version"] == "5"
 
     note = walked / "content" / "concept_notes" / "manual_steps.md"
     assert "[@sandve_2013:prefer-programs]" in note.read_text(encoding="utf-8")
@@ -287,7 +287,7 @@ def test_a_previous_kit_stamp_and_extract_block_until_redone(copy_of):
     _as_stamped_by_the_previous_kit(copy_of)
     checked = _check(copy_of, "--verbose")
     assert checked.returncode == 1
-    assert "verifier_version 3 predates current 4" in checked.stdout
+    assert "verifier_version 3 predates current 5" in checked.stdout
     verified = _run([sys.executable, "literature/verify_quotes.py"], copy_of)
     assert verified.returncode == 1
     assert f"[ERROR] {KEY}: extract made by an older extractor" in verified.stdout
@@ -296,7 +296,7 @@ def test_a_previous_kit_stamp_and_extract_block_until_redone(copy_of):
     assert extracted.returncode == 0, extracted.stdout + extracted.stderr
     assert stamped.returncode == 0, stamped.stdout + stamped.stderr
     stamp = _frontmatter(_ledger(copy_of))
-    assert stamp["verifier_version"] == "4" and stamp["verified_verdict"] == "pass"
+    assert stamp["verifier_version"] == "5" and stamp["verified_verdict"] == "pass"
     assert _check(copy_of).returncode == 0
 
 
@@ -319,7 +319,7 @@ def test_a_previous_kit_copy_without_its_corpus_cannot_restamp_until_restored(
 
     checked = _check(copy_of, "--verbose")
     assert checked.returncode == 1
-    assert "verifier_version 3 predates current 4" in checked.stdout
+    assert "verifier_version 3 predates current 5" in checked.stdout
     refused = _run([sys.executable, "literature/verify_quotes.py", "--stamp"], copy_of)
     assert refused.returncode != 0
     assert _frontmatter(_ledger(copy_of))["verifier_version"] == "3"

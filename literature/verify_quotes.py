@@ -19,19 +19,26 @@
 #     [NOTE] and skipped, not failed.
 #   - Each quote is split on ellipses (... / … / [...]) into the contiguous spans
 #     the author actually lifted from the source; each span must be found in the source.
-#   - Stage 1 [PASS]  — full normalised match. norm() NFKD-decomposes before
-#     stripping to [a-z0-9], so a true-letter ledger quote ("first", "efficient")
-#     matches source typeset with ligature glyphs ("ﬁrst", "eﬃcient").
+#   - Stage 1 [PASS]  — full normalised match. norm() groups graphemes and
+#     NFKD-decomposes, then keeps letters of every script, every accent and other
+#     combining mark on a kept letter, ASCII digits, `#` for any other numeral and
+#     currency signs. A true-letter ledger quote ("first", "efficient") matches
+#     source typeset with ligature glyphs ("ﬁrst", "eﬃcient"); a hit must start and
+#     end between grapheme groups. Sources read from PDF (split_accents=True) have
+#     the accents TeX prints before a letter (`Sch¨ onhage`) repaired onto it first.
 #   - DIGIT GUARD — a span whose ledger text contains a digit must pass Stage 1
 #     or it FAILs. Stages 2/3 drop digits before matching, so without this guard
 #     a quote saying "fell by 70%" would verify against a source saying "fell by
 #     90%" — and the fallbacks fire exactly when the exact match fails, i.e.
 #     precisely when a number is wrong. Fallbacks are for digit-free spans only.
 #   - Stage 2 [PASS*] — letters-only. Tolerates source-side punctuation/symbol
-#     garbling for spans that carry no digits of their own.
-#   - Stage 3 [PASS~] — maths-tolerant: strips big-O expressions and maths glyphs
+#     garbling, and an omitted callout number (glued to its word, the whole content
+#     of its brackets, or alone on its line), for spans that carry no numerals of
+#     their own. Any other number in the source is a barrier the quote cannot skip.
+#   - Stage 3 [PASS~] — maths-tolerant: strips big-O expressions and operator glyphs
 #     (which the extractor drops/garbles, e.g. "O(√N)"→"", ε→ǫ) then matches
-#     letters-only; the maths itself is NOT grep-verified for that span.
+#     letters-only; the maths itself is NOT grep-verified for that span, and the
+#     find counts only for a span long enough to assert.
 #   - A genuine paraphrase still FAILs every stage (e.g. ledger "double
 #     exponential growth rate" vs source "double exponential rate").
 #   - Spans shorter than MIN_SEGMENT_CHARS (normalised) must still appear in the
@@ -45,8 +52,9 @@
 #     ("-12" is not "12", "> − 12" is not "< − 12", "1.2%" is not "1.2‰"; brackets and
 #     quotation marks there are ignored), the same marks between
 #     two numbers ("1/2" is not "1 2"), and no joining mark carrying an edge number
-#     on in the source ("1" from "1/2" fails). A span whose numerals all vanish
-#     under norm ("٢") is found as written and is SKIP at best.
+#     on in the source ("1" from "1/2" fails). A span with no letter is matched by
+#     verifier 4's ASCII projection (legacy_norm); one whose numerals all vanish
+#     there ("٢") is found as written and is SKIP at best.
 #
 # Provenance stamp: --stamp records each ledger's source/extract sha256 + verdict
 # in its frontmatter, so the local-only quote-check result becomes a committed
@@ -81,7 +89,8 @@ from typing import NamedTuple
 LITERATURE_DIR = Path(__file__).resolve().parent
 if str(LITERATURE_DIR) not in sys.path:
     sys.path.insert(0, str(LITERATURE_DIR))
-from html_render import EXTRACTOR_VERSION  # noqa: E402  (parser-free)
+from html_render import (EXTRACTOR_VERSION, SPACING_ACCENTS,  # noqa: E402  (parser-free)
+                         continues_grapheme, is_mark, virama_after)
 
 LEDGER_DIR = LITERATURE_DIR / "verified_claims"
 EXTRACTED_DIR = LITERATURE_DIR / "extracted"
@@ -92,7 +101,7 @@ RUN_DIR_NAME = "_runs"
 # The version of the matching and binding rules a stamp's verdict was reached under.
 # check_manifest rejects a stamp of any lower version: its verdict may rest on rules
 # this version does not apply, so any rule that can alter a verdict needs a new version.
-VERIFIER_VERSION = "4"
+VERIFIER_VERSION = "5"
 
 # Stamp keys, read/written as flat frontmatter scalars (no PyYAML in the kit).
 # body_sha256 hashes the ledger text below the frontmatter — the quotes
@@ -152,30 +161,60 @@ BLOCKQUOTE_RE = re.compile(r"^>\s*(.*?)\s*$")
 DOUBLE_QUOTES = '"“”'
 
 # Stage-3 (maths-tolerant) helpers. Big-O notation is frequently dropped or
-# garbled by the PDF text extractor (e.g. "O(√N)" emerges as empty), and Greek
-# / operator glyphs are mis-rendered (ε → ǫ). When the prose around the maths
-# matches but the maths itself does not, the quote is still faithful — the
-# notation is simply not grep-verifiable — so we strip it from both sides and
-# re-check, reporting PASS~ (maths NOT grep-verified for that span).
-BIG_O_RE = re.compile(r"[Oo]\s*\(\s*[^)]*\)")
-MATH_GLYPHS = set("κεǫλσςνμµδ∆θφϕψωρταβγ√∑∏∂ℏ⟨⟩∣∥×·∘≈∼≃≅≤≥≠≪≫∞⊗→∈±∓")
+# garbled by the PDF text extractor (e.g. "O(√N)" emerges as empty), and ε is
+# misdecoded as ǫ. When the prose around the maths matches but the maths itself
+# does not, the quote is still faithful — the notation is simply not
+# grep-verifiable — so big-O expressions and operator glyphs are removed from both
+# sides and the span re-checked, reporting PASS~ (maths NOT grep-verified).
+# `[^)]*` already takes the whitespace after `(`; a separate `\s*` there would match
+# the same spaces two ways and backtrack quadratically on an unclosed `O(`.
+BIG_O_RE = re.compile(r"[Oo]\s*\([^)]*\)")
+# Operators and symbols only. Every letter, Greek, µ and ℏ included, stays compared
+# in the maths fallback, so a lost or changed letter is never forgiven there.
+MATH_GLYPHS = frozenset("∆√∑∏∂⟨⟩∣∥×·∘≈∼≃≅≤≥≠≪≫∞⊗→∈±∓")
+# The one lookalike fold, applied in the maths fallback only: ǫ is a real Old Norse
+# letter everywhere else.
+OGONEK_O, EPSILON = "ǫ", "ε"
+
+# Spacing accents a PDF text layer (TeX) prints before the letter they belong to,
+# each with the combining mark it stands for: the table the HTML renderer converts a
+# MathML over-accent with, so the two cannot disagree. ASCII ^ ` ~ are absent: code
+# and formulas use them.
+SPLIT_ACCENTS = SPACING_ACCENTS
+DOTTED_CIRCLE = "◌"
+DOTLESS_FOLDS = {"ı": "i", "ȷ": "j"}
+# Removed from the view a numeral run is classified on, beside the never-compared
+# marks: invisible characters that would otherwise decide whether a run is glued.
+CALLOUT_INVISIBLES = frozenset(
+    "­​⁠﻿‎‏؜‪‫‬‭‮"
+    "⁦⁧⁨⁩")
+# Opening punctuation (category Ps) that is a quotation mark, not a bracket: a numeral
+# run right after one is glued to it.
+PS_QUOTATION_MARKS = frozenset(
+    "‚„⹂「『〝﹁﹃｢")
+# What may stand beside a numeral run inside the brackets of a bracketed callout.
+CALLOUT_SEPARATORS = frozenset(",;\t-‐‑–—")
+BRACKET_PAIRS = ("[]", "()")
+# A line break is CRLF, a bare CR or LF, each counted once.
+LINE_BREAK = r"(?:\r\n|\r(?!\n)|\n)"
+BLANK_LINE_RE = re.compile(LINE_BREAK + r"[^\S\r\n]*" + LINE_BREAK)
+# Source suffixes extract_text reads as HTML; every other source is read as a PDF.
+HTML_SOURCE_SUFFIXES = (".html", ".htm", ".xml")
 
 
-def norm(s: str) -> str:
-    """Lowercase, NFKD-decompose (expands ligatures: ﬁ→fi), strip to [a-z0-9].
+def legacy_norm(s: str) -> str:
+    """NFKD-decompose, casefold, strip to [a-z0-9]: the projection of verifier 4.
 
-    NFKD decomposition is the key difference from the old per-layer scripts:
-    PDF extraction preserves ligature glyphs (ﬁ, ﬀ, ﬃ, ﬄ, ﬂ); decomposing them
-    yields the true letters so a quote recorded with real characters matches."""
+    Frozen: unit eligibility and unit hashes (tools/enumerate_units.py) and the
+    letterless-span path of the quote check read it, so changing it would renumber
+    existing unit manifests and move letterless verdicts."""
     decomposed = unicodedata.normalize("NFKD", s).casefold()
     return re.sub(r"[^a-z0-9]", "", decomposed)
 
 
-def norm_with_positions(s: str) -> tuple[str, list[int]]:
-    """norm(s), plus the index in s of the character each output character
-    came from. Decomposing and casefolding one character at a time gives the
-    same string as norm(), since NFKD only reorders combining marks, and those
-    are stripped."""
+@functools.lru_cache(maxsize=8)
+def _legacy_norm_with_positions(s: str) -> tuple[str, tuple[int, ...]]:
+    """legacy_norm(s), plus the index in s each output character came from."""
     out: list[str] = []
     positions: list[int] = []
     for i, ch in enumerate(s):
@@ -183,7 +222,228 @@ def norm_with_positions(s: str) -> tuple[str, list[int]]:
             if "a" <= c <= "z" or "0" <= c <= "9":
                 out.append(c)
                 positions.append(i)
-    return "".join(out), positions
+    return "".join(out), tuple(positions)
+
+
+# --- the projection: grapheme groups of every script --------------------------------------
+# A quote and its extract are compared as a stream of grapheme groups, each reduced to
+# its letters (every script), ASCII digits, `#` for any other numeral, currency signs
+# and the combining marks on a kept base. A hit must begin and end on group
+# boundaries, so a quote cannot stop inside `क्ष`, `ﬃ` or a repaired `ˆV`.
+
+_is_mark = is_mark
+
+
+def _never_compared(ch: str) -> bool:
+    """Variation selectors, the grapheme joiner and the Mongolian free variation
+    selectors: they continue a group but are never compared."""
+    o = ord(ch)
+    return (0xFE00 <= o <= 0xFE0F or 0xE0100 <= o <= 0xE01EF or o == 0x034F
+            or 0x180B <= o <= 0x180D or o == 0x180F)
+
+
+def _dropped_mark(ch: str) -> bool:
+    """A mark the comparison never keeps: the never-compared list, and the combining
+    marks for symbols (U+20D0–20FF), which PDF text layers attach to a neighbour."""
+    return _never_compared(ch) or 0x20D0 <= ord(ch) <= 0x20FF
+
+
+def _excluded_letter(ch: str) -> bool:
+    """Letters the projection drops: the spacing modifier accents U+02C2–02DF (IPA
+    stress and length marks among them) and the Arabic tatweel."""
+    return 0x02C2 <= ord(ch) <= 0x02DF or ch == "ـ"
+
+
+class _Item(NamedTuple):
+    """One character of the working string, with the raw span it stands for. A
+    repaired letter and its marks span from the first accent of the run to the letter."""
+    ch: str
+    start: int
+    end: int
+    repaired: bool
+
+
+def _split_accent_items(s: str) -> list[_Item]:
+    """The working string of s with split accents repaired.
+
+    A run of listed spacing accents, each followed by at most one U+0020, then a
+    letter, is read as the letter followed by each accent's combining mark, nearest
+    accent first. A line break or a second space ends the run; an unmatched accent
+    is left in place for the projection to drop. Found once, on the original string,
+    so no later deletion can create or move a repair."""
+    items: list[_Item] = []
+    i, n = 0, len(s)
+    while i < n:
+        if s[i] not in SPLIT_ACCENTS:
+            items.append(_Item(s[i], i, i, False))
+            i += 1
+            continue
+        j, accents = i, []
+        while j < n and s[j] in SPLIT_ACCENTS:
+            accents.append(s[j])
+            j += 1
+            if j < n and s[j] == " ":
+                j += 1
+        if j < n and unicodedata.category(s[j]).startswith("L"):
+            items.append(_Item(s[j], i, j, True))
+            items.extend(_Item(SPLIT_ACCENTS[a], i, j, True) for a in reversed(accents))
+            i = j + 1
+            continue
+        items.extend(_Item(s[k], k, k, False) for k in range(i, j))
+        i = j
+    return items
+
+
+def _working_items(s: str, split_accents: bool) -> list[_Item]:
+    if split_accents:
+        return _split_accent_items(s)
+    return [_Item(ch, i, i, False) for i, ch in enumerate(s)]
+
+
+# The grapheme rule lives in html_render, so the renderer's "one grapheme" and the
+# quote check's groups are one definition.
+_continues_group = continues_grapheme
+
+
+@functools.lru_cache(maxsize=8)
+def _groups(s: str, split_accents: bool) -> tuple[tuple[_Item, ...], ...]:
+    """The grapheme groups of s's working string, in order; together they cover
+    every raw character once."""
+    groups: list[tuple[_Item, ...]] = []
+    current: list[_Item] = []
+    virama = False
+    for item in _working_items(s, split_accents):
+        if current and not _continues_group(item.ch, current[-1].ch, virama):
+            groups.append(tuple(current))
+            current = []
+        current.append(item)
+        virama = virama_after(item.ch, virama)
+    if current:
+        groups.append(tuple(current))
+    return tuple(groups)
+
+
+def _kept_base(chars: str, k: int) -> bool:
+    """Is chars[k], a decomposed character that is not a mark, kept by the
+    projection? Letters of every script (bar the excluded ones), ASCII digits, other
+    numerals, currency signs, and a dotted circle carrying a compared mark."""
+    ch = chars[k]
+    if unicodedata.category(ch).startswith("L"):
+        return not _excluded_letter(ch)
+    if "0" <= ch <= "9" or _is_glyph_numeral(ch) or unicodedata.category(ch) == "Sc":
+        return True
+    if ch != DOTTED_CIRCLE:
+        return False
+    for mark in chars[k + 1:]:
+        if not _is_mark(mark):
+            return False
+        if not _dropped_mark(mark):
+            return True
+    return False
+
+
+def _filter_marks(chars: str) -> str:
+    """The decomposed group with its dropped characters removed, before casefold: an
+    unkept base, a never-compared or symbol mark, and an orphan mark whose base is
+    not kept. Testing orphans before casefold keeps U+0345 after a space from
+    becoming the letter ι."""
+    kept: list[str] = []
+    base_kept = False
+    for k, ch in enumerate(chars):
+        if _is_mark(ch):
+            if base_kept and not _dropped_mark(ch):
+                kept.append(ch)
+            continue
+        base_kept = _kept_base(chars, k)
+        if base_kept:
+            kept.append(ch)
+    return "".join(kept)
+
+
+def _fold_dotless(chars: str) -> str:
+    """ı and ȷ carrying a compared mark are read as i and j with that mark; a bare ı
+    or ȷ is a letter of its own."""
+    return "".join(DOTLESS_FOLDS[ch] if ch in DOTLESS_FOLDS and k + 1 < len(chars)
+                   and _is_mark(chars[k + 1]) else ch for k, ch in enumerate(chars))
+
+
+@functools.lru_cache(maxsize=65536)
+def _project(group: str) -> str:
+    """One grapheme group as compared: NFKD, mark filter, dotless fold, casefold, then
+    each character kept as itself except a numeral other than an ASCII digit, which
+    becomes `#`."""
+    folded = _fold_dotless(_filter_marks(unicodedata.normalize("NFKD", group))).casefold()
+    out: list[str] = []
+    for ch in folded:
+        if (unicodedata.category(ch).startswith("L") or "0" <= ch <= "9" or _is_mark(ch)
+                or ch == DOTTED_CIRCLE or unicodedata.category(ch) == "Sc"):
+            out.append(ch)
+        elif _is_glyph_numeral(ch):
+            out.append("#")
+    return "".join(out)
+
+
+@functools.lru_cache(maxsize=8)
+def _walk(s: str, split_accents: bool) -> tuple[str, tuple[int, ...], tuple[int, ...]]:
+    """(projection, starts, ends): each output character's group's first and last raw
+    index. A repaired group starts at its first accent and ends at its letter or a
+    mark after it."""
+    out: list[str] = []
+    starts: list[int] = []
+    ends: list[int] = []
+    for group in _groups(s, split_accents):
+        projected = _project("".join(item.ch for item in group))
+        out.append(projected)
+        starts.extend([group[0].start] * len(projected))
+        ends.extend([group[-1].end] * len(projected))
+    return "".join(out), tuple(starts), tuple(ends)
+
+
+def norm(s: str, *, split_accents: bool = True) -> str:
+    """s as the quote check compares it: grouped into graphemes, NFKD-decomposed
+    (ﬁ→fi, ①→1, ＄→$), casefolded, and reduced to letters of every script, ASCII
+    digits, `#` for any other numeral, currency signs and the combining marks on a
+    kept base. split_accents=True (PDF mode) first repairs accents a PDF text layer
+    split off their letter (`caf´ e` → `café`); False (HTML mode) leaves them, and
+    the projection drops them."""
+    return _walk(s, split_accents)[0]
+
+
+def norm_with_positions(s: str, *, split_accents: bool = True) -> tuple[str, list[int]]:
+    """norm(s), plus for each output character the index in s where its group starts
+    (for a repaired accent, the first accent of the run)."""
+    hay, starts, _ = _walk(s, split_accents)
+    return hay, list(starts)
+
+
+def haystacks(text: str, split_accents: bool) -> tuple[str, str, str]:
+    """(norm, letters, mathless) of text, all built in one mode: the haystacks the
+    four-argument classify_span compares a span against."""
+    return (norm(text, split_accents=split_accents),
+            letters(text, split_accents=split_accents),
+            mathless(text, split_accents=split_accents))
+
+
+def assertion_length(needle: str) -> int:
+    """How much a projected needle asserts: its letters, ASCII digits and `#`.
+    Marks, currency signs and barriers assert nothing of their own."""
+    return sum(1 for ch in needle
+               if unicodedata.category(ch).startswith("L") or "0" <= ch <= "9" or ch == "#")
+
+
+def holds_letter(span: str, *, split_accents: bool = True) -> bool:
+    """Does the span's projection hold a letter? A letterless span (numerals and
+    symbols only) is matched as verifier 4 matched it."""
+    return any(unicodedata.category(ch).startswith("L")
+               for ch in norm(span, split_accents=split_accents))
+
+
+def span_assertion_length(span: str) -> int:
+    """A raw span's assertion length: assertion_length of its projection, or for a
+    letterless span its verifier-4 length. The two modes give the same count."""
+    if not holds_letter(span):
+        return len(legacy_norm(span))
+    return assertion_length(norm(span))
 
 
 # --- numbers: whole tokens, compared in the raw text at each normalised hit ---------
@@ -197,7 +457,12 @@ MINUS_LIKES = "-‐‑‒–−"      # - ‐ ‑ ‒ – −
 GROUPING_SPACES = "   "               # no-break, thin, narrow no-break
 # Marks that change what a number says; any other punctuation beside a number
 # (brackets, quotation marks, primes, commas, full stops, colons) is not compared.
-SIGNIFICANT_MARKS = frozenset("-+±∓<>≤≥=≠≈∼~%‰‱/∕×÷·^")
+SIGNIFICANT_MARKS = frozenset("-+±∓<>≤≥≲≳≪≫≺≻=≠≈∼~%‰‱/∕×÷·^")
+# Other printed forms of a compared mark, read as that mark: the slanted and
+# double-bar comparators, and fullwidth, superscript and subscript signs.
+_MARK_FORMS = str.maketrans({"⩽": "≤", "≦": "≤", "⩾": "≥", "≧": "≥", "＜": "<", "＞": ">",
+                             "＝": "=", "％": "%", "－": "-", "＋": "+", "⁻": "-", "⁺": "+",
+                             "₋": "-", "₊": "+", "⁼": "=", "₌": "="})
 # Marks that can join a number to a following or preceding one at a span's edge.
 JOINING_MARKS = frozenset("-+±∓/∕×÷·^")
 # Characters that may open a span before its first number without making the source's
@@ -279,15 +544,18 @@ def _numbers(text: str) -> list[_Token]:
               for m in NUMBER_BODY_RE.finditer(text)]
     pieces += [(m.start(), m.end(), "glyph", m.group())
                for m in NON_ASCII_RE.finditer(text) if _is_glyph_numeral(m.group())]
-    tokens: list[_Token] = []
+    # Each token is gathered as (start, end, kind, canon parts) and joined once, so a
+    # long run of adjacent glyphs costs time linear in its length.
+    gathered: list[tuple[int, int, str, list[str]]] = []
     for start, end, kind, canon in sorted(pieces):
-        last = tokens[-1] if tokens else None
-        if last is not None and last.end == start and "glyph" in (last.kind, kind):
-            joined = "ascii" if "ascii" in (last.kind, kind) else "glyph"
-            tokens[-1] = _Token(last.start, end, joined, last.canon + canon)
+        if gathered and gathered[-1][1] == start and "glyph" in (gathered[-1][2], kind):
+            last_start, _, last_kind, parts = gathered[-1]
+            parts.append(canon)
+            joined = "ascii" if "ascii" in (last_kind, kind) else "glyph"
+            gathered[-1] = (last_start, end, joined, parts)
         else:
-            tokens.append(_Token(start, end, kind, canon))
-    return tokens
+            gathered.append((start, end, kind, [canon]))
+    return [_Token(start, end, kind, "".join(parts)) for start, end, kind, parts in gathered]
 
 
 @functools.lru_cache(maxsize=8)
@@ -298,12 +566,21 @@ def _source_numbers(raw: str) -> tuple[tuple[_Token, ...], tuple[int, ...], tupl
             tuple(token.end for token in tokens))
 
 
-def _canon_marks(run: str) -> str:
-    """A run of marks as compared: `>=` `<=` `!=` read as `≥` `≤` `≠`, and every
-    minus-like as `-`."""
+def _legacy_canon_marks(run: str) -> str:
+    """A run of marks as verifier 4 compared it: `>=` `<=` `!=` read as `≥` `≤` `≠`,
+    and every minus-like as `-`. The letterless path compares gaps this way."""
     for pair, mark in COMPARATOR_PAIRS:
         run = run.replace(pair, mark)
     return run.translate(_MINUS_TO_ASCII)
+
+
+def _canon_marks(run: str) -> str:
+    """A run of marks as compared: _legacy_canon_marks after each currency sign is
+    read in its compatibility form (`＄` as `$`) and each other printed form of a
+    mark as that mark (_MARK_FORMS)."""
+    return _legacy_canon_marks("".join(
+        unicodedata.normalize("NFKD", ch) if unicodedata.category(ch) == "Sc" else ch
+        for ch in run).translate(_MARK_FORMS))
 
 
 def _significant(run: str) -> str:
@@ -347,7 +624,7 @@ def _run_after(text: str, i: int, stop_at_newline: bool = False,
     with stop_at_prose_dash a spaced prose dash (`70% – 12 withdrew`) does."""
     j = i
     while j < len(text) and not _is_alnum(text[j]):
-        if stop_at_newline and text[j] == "\n":
+        if stop_at_newline and text[j] in "\r\n":
             break
         if stop_at_prose_dash and _prose_dash(text, j):
             break
@@ -373,7 +650,7 @@ def _continues(text: str, i: int, step: int, joined: bool = False) -> bool:
     j = i if forward else i - 1
     while 0 <= j < len(text):
         ch = text[j]
-        if ch == "\n" or (forward and _prose_dash(text, j)):
+        if ch in "\r\n" or (forward and _prose_dash(text, j)):
             return False
         if _is_alnum(ch):
             return joined and _is_numeral(ch)
@@ -385,7 +662,9 @@ def _continues(text: str, i: int, step: int, joined: bool = False) -> bool:
 
 
 def _has_letter(text: str) -> bool:
-    return any("a" <= c <= "z" for c in norm(text))
+    """Is there an ASCII letter in text? A Greek or Cyrillic letter between two
+    numbers keeps the exact gap comparison, which is the stricter one."""
+    return any("a" <= c <= "z" for c in legacy_norm(text))
 
 
 def _strip_space(text: str) -> str:
@@ -419,15 +698,20 @@ def _hit_tokens(raw: str, a: int, b: int, n_lead: int, n_trail: int) -> list[_To
 
 def _ends_gap(ch: str) -> bool:
     """May ch not stand between an edge glyph and its hit? An alphanumeric character
-    (`α` included) or one norm keeps (`™`) may not."""
-    return _is_alnum(ch) or bool(norm(ch))
+    (`α` included) or one legacy_norm keeps (`™`) may not. Only the letterless path
+    has edge glyphs outside its needle, so this keeps that path's definition."""
+    return _is_alnum(ch) or bool(legacy_norm(ch))
 
 
 def _hit_ok(span: str, span_tokens: list[_Token], raw: str, a: int, b: int,
-            n_lead: int = 0, n_trail: int = 0) -> bool:
+            n_lead: int = 0, n_trail: int = 0, fold_currency: bool = True) -> bool:
     """Do the numbers of `span` (already trimmed) agree with the source at the hit whose
     first and last normalised characters sit at raw[a] and raw[b]? `n_lead` and
-    `n_trail` count the span's edge tokens that norm drops (`٢` in `consisted of ٢`)."""
+    `n_trail` count the span's edge tokens that norm drops (`٢` in `consisted of ٢`).
+    Without fold_currency the gaps between numbers are compared as verifier 4 compared
+    them; the currency fold reaches only those gaps, since no currency sign or its
+    compatibility form is a significant or joining mark."""
+    canon_gap = _canon_marks if fold_currency else _legacy_canon_marks
     hit_tokens = _hit_tokens(raw, a, b, n_lead, n_trail)
     if hit_tokens is None or len(hit_tokens) != len(span_tokens) or any(
             (q.kind, q.canon) != (s.kind, s.canon) for q, s in zip(span_tokens, hit_tokens)):
@@ -459,8 +743,8 @@ def _hit_ok(span: str, span_tokens: list[_Token], raw: str, a: int, b: int,
     for (q, s), (q_next, s_next) in zip(pairs, pairs[1:]):
         between = span[q.end:q_next.start]
         if not _has_letter(between):
-            gap_quote = _canon_marks(_strip_space(between))
-            if gap_quote != _canon_marks(_strip_space(raw[s.end:s_next.start])):
+            gap_quote = canon_gap(_strip_space(between))
+            if gap_quote != canon_gap(_strip_space(raw[s.end:s_next.start])):
                 return False
             continue
         if _significant(_run_after(span, q.end)[0]) != _significant(_run_after(raw, s.end)[0]):
@@ -500,12 +784,13 @@ def _glyph_span_found(span: str, raw: str) -> bool:
     return False
 
 
-def _match(span: str, needle: str, hay: str, raw: str | None,
-           positions: list[int] | None) -> bool:
-    """Is `span` (whose norm is `needle`) in the source? A span without a numeral is
-    matched by `needle in hay` alone. One with a numeral needs the raw source and its
-    position map, without which it does not match; every normalised hit is then
-    tried in turn until one passes _hit_ok, so a later faithful hit still counts."""
+def _legacy_match(span: str, needle: str, hay: str, raw: str | None,
+                  positions: tuple[int, ...] | list[int] | None) -> bool:
+    """Verifier 4's matcher, over legacy_norm's projection: the path for a letterless
+    span. A span without a numeral is matched by `needle in hay` alone. One with a
+    numeral needs the raw source and its position map, without which it does not
+    match; every normalised hit is then tried in turn until one passes _hit_ok, so a
+    later faithful hit still counts."""
     if not has_numeral(span):
         return needle in hay
     if raw is None or positions is None or len(positions) != len(hay):
@@ -514,79 +799,371 @@ def _match(span: str, needle: str, hay: str, raw: str | None,
     if not needle:
         return _glyph_span_found(span, raw)
     span_tokens = _numbers(span)
-    _, span_positions = norm_with_positions(span)
+    _, span_positions = _legacy_norm_with_positions(span)
     n_lead = sum(1 for t in span_tokens if t.end <= span_positions[0])
     n_trail = sum(1 for t in span_tokens if t.start > span_positions[-1])
     start = hay.find(needle)
     while start != -1:
         if _hit_ok(span, span_tokens, raw, positions[start],
-                   positions[start + len(needle) - 1], n_lead, n_trail):
+                   positions[start + len(needle) - 1], n_lead, n_trail,
+                   fold_currency=False):
             return True
         start = hay.find(needle, start + 1)
     return False
 
 
-def quote_in_text(quote: str, text: str) -> bool:
+def _on_group_boundary(starts: tuple[int, ...] | list[int], i: int, j: int) -> bool:
+    """Do hay[i:j]'s ends fall between grapheme groups? `starts` maps each projected
+    character to its group's first raw index, so equal neighbours share a group."""
+    return ((i == 0 or starts[i - 1] != starts[i])
+            and (j == len(starts) or starts[j] != starts[j - 1]))
+
+
+def _non_ascii_numeral(text: str) -> bool:
+    return any(_is_numeral(ch) and not "0" <= ch <= "9" for ch in text)
+
+
+def _match(span: str, needle: str, hay: str, raw: str | None,
+           positions: list[int] | None, *, split_accents: bool = True) -> bool:
+    """Is the letter-bearing `span` (whose norm is `needle`) in the source?
+
+    Without raw text and positions a digit-free span is matched by `needle in hay`,
+    and a span with a numeral does not match. With them, every hit is tried in turn
+    until one passes: it must start and end on group boundaries; a span with a
+    numeral must pass _hit_ok over the raw extent from the hit's first group to the
+    last raw index of its last group; and a span with a numeral other than an ASCII
+    digit must not cross a blank line there."""
+    numeric = has_numeral(span)
+    if raw is None or positions is None:
+        return not numeric and needle in hay
+    if not needle or len(positions) != len(hay):
+        return False
+    walked, _, walked_ends = _walk(raw, split_accents)
+    ends = walked_ends if walked == hay else positions
+    if numeric:
+        span = span.strip()
+        span_tokens = _numbers(span)
+        # A numeral inside the span's first or last group (`A‍2`, `ˆ二`) lies within the
+        # hit: compare against the first group's start and the last group's final index.
+        _, span_starts, span_ends = _walk(span, split_accents)
+        n_lead = sum(1 for t in span_tokens if t.end <= span_starts[0])
+        n_trail = sum(1 for t in span_tokens if t.start > span_ends[-1])
+        no_blank_line = _non_ascii_numeral(span)
+    start = hay.find(needle)
+    while start != -1:
+        end = start + len(needle)
+        if _on_group_boundary(positions, start, end):
+            a, b = positions[start], ends[end - 1]
+            if not numeric:
+                return True
+            if (_hit_ok(span, span_tokens, raw, a, b, n_lead, n_trail)
+                    and not (no_blank_line and BLANK_LINE_RE.search(raw, a, b + 1))):
+                return True
+        start = hay.find(needle, start + 1)
+    return False
+
+
+def quote_in_text(quote: str, text: str, *, split_accents: bool = True) -> bool:
     """Is the whole quote found, contiguously, in `text` under the quote check's
-    matching rules (numbers included)? The unit gate's test of a quote against one
-    unit's text."""
-    hay, positions = norm_with_positions(text)
-    return _match(quote, norm(quote), hay, text, positions)
+    primary comparison (numbers included; no ellipsis split, length gate or
+    fallback)? The unit gate's test of a quote against one unit's text. Both sides
+    are read in one mode. A letterless quote is matched as verifier 4 matched it,
+    except that one with nothing to compare is never found."""
+    if not holds_letter(quote, split_accents=split_accents):
+        needle = legacy_norm(quote)
+        if not needle and not has_numeral(quote):
+            return False
+        hay, positions = _legacy_norm_with_positions(text)
+        return _legacy_match(quote, needle, hay, text, positions)
+    hay, positions = norm_with_positions(text, split_accents=split_accents)
+    return _match(quote, norm(quote, split_accents=split_accents), hay, text, positions,
+                  split_accents=split_accents)
 
 
-def letters(s: str) -> str:
-    """Like norm() but also drops digits — leaves lowercase letters only."""
-    return re.sub(r"[0-9]", "", norm(s))
+# --- the fallback projections: numeral runs, callouts and barriers --------------------------
+# letters() and mathless() never compare a numeral; a span holding one never reaches
+# them. A numeral run in the text is a callout, dropped, when it is glued to the
+# character before it, is the whole content of its brackets, or is alone on its line;
+# any other run becomes one barrier `\x00`, which no quote can match across.
+
+class _Run(NamedTuple):
+    """A numeral run (a _numbers token) as a raw span [start, end), and whether it is
+    a callout."""
+    start: int
+    end: int
+    callout: bool
 
 
-def mathless(s: str) -> str:
-    """Drop big-O expressions and maths glyphs, then reduce to letters only.
+def _invisible_to_callouts(ch: str) -> bool:
+    return _never_compared(ch) or ch in CALLOUT_INVISIBLES
+
+
+def _callout_view(s: str) -> tuple[str, list[int]]:
+    """s without the characters invisible to the callout tests, and each view
+    character's raw index."""
+    keep = [i for i, ch in enumerate(s) if not _invisible_to_callouts(ch)]
+    return "".join(s[i] for i in keep), keep
+
+
+def _glued(view: str, start: int) -> bool:
+    """Is the run starting at view[start] glued to the character before it? Not after
+    whitespace or an opening bracket (category Ps, quotation marks excepted), and not
+    at the start of the text."""
+    if start == 0:
+        return False
+    before = view[start - 1]
+    opening = unicodedata.category(before) == "Ps" and before not in PS_QUOTATION_MARKS
+    return not (before.isspace() or opening)
+
+
+def _ends_line_break(view: str, k: int) -> bool:
+    """Does a line break end at view[k]? LF, or a CR not followed by LF, so CRLF, a
+    bare CR and LF each count once."""
+    return view[k] == "\n" or (view[k] == "\r" and view[k + 1:k + 2] != "\n")
+
+
+def _bracket_content_mask(view: str) -> list[bool]:
+    """Per view character: may it stand inside a bracketed callout? Numerals, the
+    separators, any Zs space, a line break (CR or LF), and a full stop between two
+    digits (str.isdigit, so `²` counts and `Ⅳ` does not). An exponent letter or any
+    other character may not."""
+    mask = []
+    last = len(view) - 1
+    for k, ch in enumerate(view):
+        mask.append(_is_numeral(ch) or ch in CALLOUT_SEPARATORS or ch in "\r\n"
+                    or unicodedata.category(ch) == "Zs"
+                    or (ch == "." and 0 < k < last
+                        and view[k - 1].isdigit() and view[k + 1].isdigit()))
+    return mask
+
+
+def _bracket_reach(mask: list[bool]) -> tuple[list[int], list[int]]:
+    """For each view index k: the last index before k, and the first index from k,
+    that may not stand inside a bracketed callout (-1 and len when none)."""
+    n = len(mask)
+    before, after = [-1] * (n + 1), [n] * (n + 1)
+    for k in range(1, n + 1):
+        before[k] = before[k - 1] if mask[k - 1] else k - 1
+    for k in range(n - 1, -1, -1):
+        after[k] = after[k + 1] if mask[k] else k
+    return before, after
+
+
+def _bracketed(view: str, start: int, end: int, reach: tuple[list[int], list[int]],
+               newlines: list[int]) -> bool:
+    """Is the run view[start:end] inside square brackets or parentheses whose whole
+    content is numerals and separators, wrapping across at most one line break? The
+    reach is taken from the run's first character, so every character of the run is
+    held to the whitelist too (`[1e3]`, `[.5]` are not callouts)."""
+    left, right = reach[0][start], reach[1][start]
+    if (left < 0 or right < end or right >= len(view)
+            or view[left] + view[right] not in BRACKET_PAIRS):
+        return False
+    return newlines[right] - newlines[left + 1] <= 1
+
+
+def _alone_on_line(view: str, start: int, end: int) -> bool:
+    """Is the run view[start:end] its whole line, whitespace aside? A line ends at a
+    CR or an LF."""
+    k = start - 1
+    while k >= 0 and view[k] not in "\r\n":
+        if not view[k].isspace():
+            return False
+        k -= 1
+    k = end
+    while k < len(view) and view[k] not in "\r\n":
+        if not view[k].isspace():
+            return False
+        k += 1
+    return True
+
+
+@functools.lru_cache(maxsize=8)
+def _numeral_runs(s: str) -> tuple[_Run, ...]:
+    """Every numeral run of s, classified on the callout view, mapped to raw spans.
+    Classification reads the text before any fallback removal."""
+    view, keep = _callout_view(s)
+    reach = _bracket_reach(_bracket_content_mask(view))
+    newlines = [0]
+    for k in range(len(view)):
+        newlines.append(newlines[-1] + _ends_line_break(view, k))
+    runs = []
+    for token in _numbers(view):
+        callout = (_glued(view, token.start)
+                   or _bracketed(view, token.start, token.end, reach, newlines)
+                   or _alone_on_line(view, token.start, token.end))
+        runs.append(_Run(keep[token.start], keep[token.end - 1] + 1, callout))
+    return tuple(runs)
+
+
+def _raw_mask(n: int, spans) -> list[int]:
+    """Per raw index: the id of the span covering it, or -1."""
+    mask = [-1] * n
+    for span_id, (start, end) in enumerate(spans):
+        for k in range(start, end):
+            mask[k] = span_id
+    return mask
+
+
+@functools.lru_cache(maxsize=16)
+def _fallback(s: str, split_accents: bool, maths: bool) -> tuple[str, tuple[int, ...]]:
+    """(projection, starts) for letters (maths=False) or mathless (maths=True).
+
+    Both keep what norm keeps bar ASCII digits and `#`: a callout run gives nothing
+    and any other run one barrier `\x00`. mathless also removes each BIG_O_RE match
+    (found on s, so it never creates or moves a repair), folds ǫ to ε and drops the
+    MATH_GLYPHS operators. Groups are read from s before anything is removed, and
+    every removal (a big-O match, an operator glyph, a numeral run) splits the
+    projection there: what follows it in the group is projected on its own, so a mark
+    there is an orphan and never attaches across the removal. Every piece keeps its
+    raw group's start, so a find may begin or end only where s has a group boundary,
+    never at one a removal made (`क्` is not found in `क्2‍ष`). A run inside a big-O
+    match leaves no barrier. A repaired group any big-O match or run overlaps is
+    removed or replaced whole, accent included."""
+    runs = _numeral_runs(s)
+    run_at = _raw_mask(len(s), [(r.start, r.end) for r in runs])
+    deleted = _raw_mask(len(s), [m.span() for m in BIG_O_RE.finditer(s)] if maths else [])
+    barrier_runs = [not r.callout and any(deleted[k] < 0 for k in range(r.start, r.end))
+                    for r in runs]
+    emitted: set[int] = set()
+    out: list[str] = []
+    starts: list[int] = []
+
+    def emit(text: str, start: int) -> None:
+        out.append(text)
+        starts.extend([start] * len(text))
+
+    def emit_barrier(run_id: int, start: int) -> None:
+        if barrier_runs[run_id] and run_id not in emitted:
+            emitted.add(run_id)
+            emit("\x00", start)
+
+    def emit_segment(chars: list[str], start: int) -> None:
+        projected = _project("".join(chars))
+        emit("".join(ch for ch in projected if not ("0" <= ch <= "9" or ch == "#")), start)
+
+    for group in _groups(s, split_accents):
+        g_start, g_end = group[0].start, group[-1].end
+        if any(item.repaired for item in group):
+            overlap = range(g_start, g_end + 1)
+            hit_runs = sorted({run_at[k] for k in overlap if run_at[k] >= 0})
+            if hit_runs or any(deleted[k] >= 0 for k in overlap):
+                for run_id in hit_runs:
+                    emit_barrier(run_id, g_start)
+                continue
+        segment: list[str] = []
+        for item in group:
+            removed_by_run = run_at[item.start] >= 0
+            if (deleted[item.start] >= 0 or removed_by_run
+                    or (maths and item.ch in MATH_GLYPHS)):
+                if segment:
+                    emit_segment(segment, g_start)
+                    segment = []
+                if removed_by_run:
+                    emit_barrier(run_at[item.start], g_start)
+                continue
+            segment.append(EPSILON if maths and item.ch == OGONEK_O else item.ch)
+        if segment:
+            emit_segment(segment, g_start)
+    return "".join(out), tuple(starts)
+
+
+def letters(s: str, *, split_accents: bool = True) -> str:
+    """norm(s) without numerals: letters of every script, kept marks and currency
+    signs, with each numeral run dropped (a callout) or read as one barrier `\x00`."""
+    return _fallback(s, split_accents, False)[0]
+
+
+def mathless(s: str, *, split_accents: bool = True) -> str:
+    """letters(s) without big-O expressions or operator glyphs, with ǫ read as ε.
 
     Used as the last-resort match for quotes whose only un-greppable content is
     inline mathematics the extractor dropped or garbled (BIG_O_RE/MATH_GLYPHS)."""
-    no_big_o = BIG_O_RE.sub(" ", s)
-    no_glyphs = "".join(ch for ch in no_big_o if ch not in MATH_GLYPHS)
-    return letters(no_glyphs)
+    return _fallback(s, split_accents, True)[0]
+
+
+def _fallback_found(needle: str, hay: str, raw: str | None, split_accents: bool,
+                    maths: bool) -> bool:
+    """Is a fallback needle found? With raw text, on group boundaries of the
+    projection computed from it; without, by containment in the caller's `hay`."""
+    if raw is None:
+        return needle in hay
+    projected, starts = _fallback(raw, split_accents, maths)
+    i = projected.find(needle)
+    while i != -1:
+        if _on_group_boundary(starts, i, i + len(needle)):
+            return True
+        i = projected.find(needle, i + 1)
+    return False
+
+
+def _maths_eligible(span: str, span_mathless: str) -> bool:
+    """May a maths-fallback find count? Its maths projection asserts 25 characters,
+    or its verifier-4 length reached 25, so a quote that verified there still does."""
+    return (assertion_length(span_mathless) >= MIN_SEGMENT_CHARS
+            or len(legacy_norm(span)) >= MIN_SEGMENT_CHARS)
+
+
+def _classify_letterless(span: str, raw: str | None) -> str:
+    """Verifier 4's verdict for a span whose projection holds no letter, over
+    legacy_norm's projection of raw: EMPTY with nothing to compare, else SKIP or PASS
+    when found (by length), FAIL when not or when there is no raw text."""
+    needle = legacy_norm(span)
+    if not needle and not has_numeral(span):
+        return "EMPTY"
+    found = False
+    if raw is not None:
+        hay, positions = _legacy_norm_with_positions(raw)
+        found = _legacy_match(span, needle, hay, raw, positions)
+    if span_assertion_length(span) < MIN_SEGMENT_CHARS:
+        return "SKIP" if found else "FAIL"
+    return "PASS" if found else "FAIL"
 
 
 def classify_span(span: str, hay: str, hay_letters: str, hay_mathless: str,
                   raw: str | None = None,
-                  positions: list[int] | None = None) -> str:
+                  positions: list[int] | None = None, *,
+                  split_accents: bool = True) -> str:
     """Verdict for one contiguous quote span: PASS / PASS* / PASS~ / FAIL /
     SKIP (too short to assert, but present in the source) / EMPTY (nothing
     left after normalisation).
 
-    A span containing a digit must match Stage 1 exactly or FAIL — the
-    letters-only / maths fallbacks drop digits from both sides, so they are
-    reserved for digit-free spans (this is the gate against a quote whose
-    numbers differ from the source).
+    Six-argument call: `raw` is the extract and hay/positions come from
+    norm_with_positions(raw) in the same mode. A letterless span takes verifier 4's
+    path. A span asserting under MIN_SEGMENT_CHARS is SKIP when found and FAIL when
+    not: a short span matches by chance too easily to count, but a miss is a miss.
+    A span holding a numeral must pass the primary match or FAIL. A digit-free span
+    the primary match misses may pass the letters fallback (PASS*) or the maths
+    fallback (PASS~), each computed from `raw`, only once the primary match has
+    missed, and found on group boundaries; hay_letters and hay_mathless are not read.
+    A maths find counts only for an eligible span (_maths_eligible) and FAILs
+    otherwise.
 
-    A short span is matched by chance too easily for a hit to count as a
-    PASS, but a miss is still a miss: absent from the source, it FAILs, so a
-    short invented quote cannot pass by being skipped.
-
-    A span holding a numeral is matched by _match against `raw` and `positions`
-    (from norm_with_positions) and FAILs without them. A span whose numerals all
-    vanish under norm (`٢`) is found as written or FAILs; found, it is SKIP, never
-    verified on its own."""
-    needle = norm(span)
-    if not needle:
-        if not has_numeral(span):
-            return "EMPTY"
-        return "SKIP" if _match(span, needle, hay, raw, positions) else "FAIL"
-    if len(needle) < MIN_SEGMENT_CHARS:
-        return "SKIP" if _match(span, needle, hay, raw, positions) else "FAIL"
-    if _match(span, needle, hay, raw, positions):
+    Four-argument call (no raw text): the caller builds all three haystacks in one
+    mode with haystacks(text, split_accents) and passes the same mode here. A span
+    holding a numeral FAILs, and the rest are found by plain containment, which
+    cannot see group boundaries: a quote ending before a repaired accent (`spanned
+    by V` against `spanned by ˆV`) passes here and fails with positions."""
+    map_covers = positions is not None and len(positions) == len(hay)
+    if not holds_letter(span, split_accents=split_accents):
+        return _classify_letterless(span, raw if map_covers else None)
+    needle = norm(span, split_accents=split_accents)
+    found = _match(span, needle, hay, raw, positions, split_accents=split_accents)
+    if span_assertion_length(span) < MIN_SEGMENT_CHARS:
+        return "SKIP" if found else "FAIL"
+    if found:
         return "PASS"
-    # Tested on both forms: normalising turns `²` into `2` but drops a digit such as
-    # `٢`, and neither may reach the letters-only fallback that drops digits.
+    # Tested on both forms: normalising turns `²` into `2`, and neither a digit nor
+    # any other numeral may reach the fallbacks, which never compare one.
     if has_numeral(span) or re.search(r"\d", span) or re.search(r"\d", needle):
         return "FAIL"
-    if letters(span) in hay_letters:
+    if _fallback_found(letters(span, split_accents=split_accents), hay_letters, raw,
+                       split_accents, maths=False):
         return "PASS*"
-    m = mathless(span)
-    if m and m in hay_mathless:
-        return "PASS~"
+    span_mathless = mathless(span, split_accents=split_accents)
+    if span_mathless and _fallback_found(span_mathless, hay_mathless, raw,
+                                         split_accents, maths=True):
+        return "PASS~" if _maths_eligible(span, span_mathless) else "FAIL"
     return "FAIL"
 
 
@@ -738,13 +1315,15 @@ def quote_text(body: str) -> str | None:
 def check_ledger(key: str, ledger_path: Path,
                  extracted_dir: Path = EXTRACTED_DIR,
                  log: list[str] | None = None,
-                 extract_bytes: bytes | None = None) -> dict[str, int]:
+                 extract_bytes: bytes | None = None, *,
+                 split_accents: bool | None = None) -> dict[str, int]:
     """Verify one ledger. Returns a tally dict keyed by verdict
     (pass / pass_star / pass_tilde / fail / skip / notes). If `log` is given,
     every emitted line is also appended to it — the run-record (write_run_record)
     hashes that transcript so a verdict is reproducible-on-audit. extract_bytes,
     when given, is the extract to check instead of the file, so a stamp can check,
-    compare and hash one snapshot."""
+    compare and hash one snapshot. split_accents is the mode both the quotes and the
+    extract are read in; None takes it from source_mode."""
     def emit(msg: str) -> None:
         print(msg)
         if log is not None:
@@ -762,8 +1341,10 @@ def check_ledger(key: str, ledger_path: Path,
     # Decoded as read_text would, universal newlines included.
     raw = (extract_path.read_text(encoding="utf-8") if extract_bytes is None
            else extract_bytes.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n"))
-    hay, positions = norm_with_positions(raw)
-    hay_letters, hay_mathless = letters(raw), mathless(raw)
+    if split_accents is None:
+        split_accents = source_mode(ledger_path, read_frontmatter(ledger_path),
+                                    extract_path=extract_path)
+    hay, positions = norm_with_positions(raw, split_accents=split_accents)
     quotes, n_notes = extract_quotes(ledger_path)
     tally["notes"] = n_notes
     if n_notes:
@@ -785,8 +1366,9 @@ def check_ledger(key: str, ledger_path: Path,
     for quote in quotes:
         verified = failed = False
         for span in ELLIPSIS_RE.split(quote):
-            verdict = classify_span(span, hay, hay_letters, hay_mathless,
-                                    raw, positions)
+            # With the raw extract the fallbacks are built from it on a miss only.
+            verdict = classify_span(span, hay, "", "", raw, positions,
+                                    split_accents=split_accents)
             if verdict == "EMPTY":
                 continue
             verified = verified or verdict.startswith("PASS")
@@ -949,14 +1531,85 @@ def source_binding_problem(rel: str, repo_root: Path, extracted_dir: Path) -> st
     return None
 
 
+def readable_unbound_source(literature_dir: Path, key: str) -> tuple[Path | None, str | None]:
+    """unbound_source, with a REGISTER.tsv or folder that cannot be read or decoded
+    taken as no source chosen and no problem, so a caller falls through to the
+    extract's sidecar rather than stopping."""
+    try:
+        return unbound_source(literature_dir, key)
+    except (OSError, UnicodeDecodeError):
+        return None, None
+
+
+def unreadable_register(literature_dir: Path, key: str) -> str | None:
+    """Why unbound_source cannot choose key's source, when REGISTER.tsv or the
+    folder cannot be read or decoded; None when it can."""
+    try:
+        unbound_source(literature_dir, key)
+    except (OSError, UnicodeDecodeError) as exc:
+        return f"{literature_dir.name}/REGISTER.tsv or the folder cannot be read ({exc})"
+    return None
+
+
 def ledger_source_path(ledger_path: Path, repo_root: Path) -> Path | None:
     """The source a ledger attests: its `file:` (repo-relative) when it names one,
-    else the source unbound_source chooses, so the quote check, the extractor and
-    the citation gate read the same bytes. None when there is none to read."""
+    else the source unbound_source chooses in repo_root's literature/, so the quote
+    check, the extractor and the citation gate read the same bytes. None when there
+    is none to read, or the choice cannot be read."""
     rel = read_frontmatter(ledger_path).get("file", "")
     if rel:
         return repo_root / rel
-    return unbound_source(Path(ledger_path).parent.parent, Path(ledger_path).stem)[0]
+    return readable_unbound_source(Path(repo_root) / "literature", Path(ledger_path).stem)[0]
+
+
+def split_accents_for_name(name: str) -> bool:
+    """The mode a source of this file name is read in: False (HTML mode) for the
+    suffixes extract_text reads as HTML, compared case-folded; True (PDF mode) for
+    any other."""
+    return Path(name).suffix.casefold() not in HTML_SOURCE_SUFFIXES
+
+
+def read_extract_source_name(extract_path: Path) -> str | None:
+    """The source file name the extract's sidecar records on its first line
+    (`<sha256>  <name>`), or None if absent or malformed."""
+    sidecar = extract_source_sidecar(extract_path)
+    if not sidecar.is_file():
+        return None
+    lines = sidecar.read_text(encoding="utf-8", errors="ignore").splitlines()
+    parts = lines[0].split(maxsplit=1) if lines else []
+    if len(parts) != 2 or not HEX64_RE.match(parts[0].lower()):
+        return None
+    return parts[1].strip() or None
+
+
+def source_mode(ledger_path: Path, fm: dict[str, str], extract_path: Path | None = None,
+                repo_root: Path | None = None) -> bool:
+    """split_accents for a ledger: the mode of its source (its `file:` under repo_root,
+    else the source unbound_source chooses in repo_root's literature/); failing that,
+    of the source name the extract's sidecar records; failing that, True. A source
+    lookup that cannot read the register or the folder falls through the same way.
+    Without repo_root the layout is the conventional one
+    (<root>/literature/verified_claims/<key>.md), and extract_path defaults to
+    <root>/literature/extracted/<key>.txt beside it."""
+    ledger_path = Path(ledger_path)
+    if repo_root is None:
+        literature_dir = ledger_path.parent.parent
+        repo_root = literature_dir.parent
+    else:
+        literature_dir = Path(repo_root) / "literature"
+    rel = fm.get("file", "")
+    if rel:
+        return split_accents_for_name((Path(repo_root) / rel).name)
+    source = readable_unbound_source(literature_dir, ledger_path.stem)[0]
+    if source is not None:
+        return split_accents_for_name(source.name)
+    if extract_path is None:
+        extract_path = ledger_path.parent.parent / "extracted" / f"{ledger_path.stem}.txt"
+    try:
+        name = read_extract_source_name(extract_path)
+    except OSError:
+        name = None
+    return split_accents_for_name(name) if name else True
 
 
 LEDGER_TEMPLATE_NAME = "TEMPLATE.md"
@@ -1518,13 +2171,20 @@ def main(ledger_dir: Path = LEDGER_DIR,
               "cannot be verified without it.", file=sys.stderr)
         return 1
 
-    repo_root = repo_root or LITERATURE_DIR.parent
+    if repo_root is None:
+        # Ledgers in the conventional <root>/literature/verified_claims/ belong to
+        # that root, wherever the kit running the check lives.
+        conventional = (Path(ledger_dir).name == "verified_claims"
+                        and Path(ledger_dir).parent.name == "literature")
+        repo_root = (Path(ledger_dir).parent.parent if conventional
+                     else LITERATURE_DIR.parent)
     config_path = config_path or (repo_root / "ledger.config.md")
     mode = provenance or provenance_mode(config_path)
 
     totals = {"pass": 0, "pass_star": 0, "pass_tilde": 0,
               "fail": 0, "skip": 0, "notes": 0}
     binding_problems: list[str] = []
+    unchosen: set[str] = set()
     refused = 0
     command = " ".join(sys.argv) if sys.argv else "verify_quotes.py"
     for ledger in ledgers:
@@ -1547,8 +2207,10 @@ def main(ledger_dir: Path = LEDGER_DIR,
         source_before = sha256_file(source) if stamp and source and source.is_file() else None
         ledger_before = sha256_file(ledger) if stamp else None
         body_before = sha256_text(ledger_body(ledger)) if stamp else None
+        split_accents = source_mode(ledger, read_frontmatter(ledger), extract_path=extract,
+                                    repo_root=repo_root)
         tally = check_ledger(ledger.stem, ledger, extracted_dir, log=transcript,
-                             extract_bytes=snapshot)
+                             extract_bytes=snapshot, split_accents=split_accents)
         for k, v in tally.items():
             totals[k] += v
         bound = read_frontmatter(ledger).get("file", "")
@@ -1556,7 +2218,18 @@ def main(ledger_dir: Path = LEDGER_DIR,
             print(f"  [FAIL]  {ledger.stem}: {problem}")
             refused += 1
             continue
-        if not bound and (problem := unbound_source(ledger.parent.parent, ledger.stem)[1]):
+        if not bound and (problem := unreadable_register(repo_root / "literature",
+                                                         ledger.stem)):
+            unchosen.add(ledger.stem)
+            if stamp:
+                print(f"  [FAIL]  {ledger.stem}: cannot stamp — its source cannot be "
+                      f"chosen: {problem}")
+                refused += 1
+                continue
+            print(f"  [WARNING] {ledger.stem}: its source cannot be chosen: {problem}; "
+                  "checked against the extract only")
+        if not bound and (problem := readable_unbound_source(repo_root / "literature",
+                                                             ledger.stem)[1]):
             print(f"  [FAIL]  {ledger.stem}: its source cannot be chosen: {problem}")
             refused += 1
             continue
@@ -1604,7 +2277,8 @@ def main(ledger_dir: Path = LEDGER_DIR,
           f"{totals['fail']} FAIL | {totals['skip']} SKIP (short) | "
           f"{totals['notes']} editorial notes | {refused} ledger(s) refused")
 
-    extract_only = extract_only_keys(ledgers, extracted_dir, repo_root)
+    extract_only = [key for key in extract_only_keys(ledgers, extracted_dir, repo_root)
+                    if key not in unchosen]
     if extract_only:
         print(f"[NOTE] {len(extract_only)} ledger(s) checked against the extract only — the "
               "raw source is absent, so its bytes were not re-hashed: "

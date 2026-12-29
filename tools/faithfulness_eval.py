@@ -13,8 +13,10 @@
 #   --emit-blind   prints {id, source, slug, quote, inference} WITHOUT the gold label
 #                  or rationale — the detector's input (it must not see the answer).
 #   --score V.jsonl  joins detector verdicts {id, verdict} with gold and scores them.
-#   --claims-dir D   finds each embedded quote in ledger D/<key>.md
-#                    (norm-substring, the quote check's normalisation).
+#   --claims-dir D   finds each embedded quote inside a quotation of ledger D/<key>.md
+#                    (verify_quotes.quote_in_text, the quote check's primary comparison),
+#                    in the mode of the source under --root, or the root
+#                    repro.project_root infers from D.
 #
 # HONEST BOUNDARY: this measures A
 # DETECTOR on a SMALL hand-labelled benchmark — not a kit guarantee, not a property
@@ -26,7 +28,9 @@
 #
 # INPUTS : --bench, a labelled benchmark JSONL (required: the kit ships none);
 #          a verdicts JSONL for --score; optionally a verified_claims dir for re-proof.
-# OUTPUTS: [INFO] lines or --json; exit 0 ok, 2 on bad input / missing verdicts.
+# OUTPUTS: [INFO] lines, or with --json the JSON alone on stdout and every [INFO] line on
+#          stderr; exit 0 ok, 1 on a failed re-proof (with or without --score), 2 on a
+#          malformed or unbalanced benchmark or a malformed or unrecognised verdict.
 # Run    : python3 tools/faithfulness_eval.py --bench B.jsonl --emit-blind
 #          python3 tools/faithfulness_eval.py --bench B.jsonl --score verdicts.jsonl [--json]
 from __future__ import annotations
@@ -38,7 +42,9 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "literature"))
-from verify_quotes import ledger_path, norm   # the ledger lookup; the quote check's normalisation
+sys.path.insert(0, str(REPO_ROOT / "tools"))
+from verify_quotes import extract_quotes, ledger_path, quote_in_text  # noqa: E402
+from repro import ledger_mode, project_root  # noqa: E402
 
 # The positive class is the failure we want to catch.
 POSITIVE = "out-of-context"
@@ -51,25 +57,51 @@ _APT_WORDS = {"apt", "faithful", "in-context", "in context", "ok", "fine",
               "warranted", "yes", "pass"}
 
 
-def log_info(msg: str) -> None:
-    print(f"[INFO] {msg}")
+def log_info(msg: str, to_stderr: bool = False) -> None:
+    """An [INFO] line on stdout, or on stderr where stdout carries --json output."""
+    print(f"[INFO] {msg}", file=sys.stderr if to_stderr else sys.stdout)
 
 
 def log_error(msg: str) -> None:
     print(f"[ERROR] {msg}", file=sys.stderr)
 
 
+def jsonl_lines(path: Path) -> list[str]:
+    """The physical lines of a JSONL file. Only a line feed (CR and CRLF read as one)
+    ends a record: U+2028, U+0085, a vertical tab and the like are text inside a JSON
+    string, and between two objects they leave one malformed record."""
+    return path.read_text(encoding="utf-8").split("\n")
+
+
+def check_encodable(value: str, where: str) -> None:
+    """Raise ValueError if value holds a lone surrogate, which no UTF-8 output can
+    carry."""
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError(f"{where} holds text that is not valid Unicode") from exc
+
+
 def load_bench(path: Path) -> list[dict]:
     """Parse the JSONL benchmark; raise on a malformed or incomplete line."""
     cases: list[dict] = []
-    for i, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+    for i, line in enumerate(jsonl_lines(path), 1):
         line = line.strip()
         if not line:
             continue
         case = json.loads(line)
+        if not isinstance(case, dict):
+            raise ValueError(f"{path.name}:{i} is not a JSON object")
         missing = {"id", "quote", "inference", "gold"} - case.keys()
         if missing:
             raise ValueError(f"{path.name}:{i} missing fields {sorted(missing)}")
+        not_text = sorted(f for f in ("id", "quote", "inference", "source_key", "slug")
+                          if f in case and not isinstance(case[f], str))
+        if not_text:
+            raise ValueError(f"{path.name}:{i} fields {not_text} must be strings")
+        for field in ("id", "quote", "inference", "source_key", "slug"):
+            if field in case:
+                check_encodable(case[field], f"{path.name}:{i} field {field!r}")
         if case["gold"] not in (POSITIVE, NEGATIVE):
             raise ValueError(f"{path.name}:{i} bad gold label {case['gold']!r}")
         cases.append(case)
@@ -103,13 +135,17 @@ def normalise_verdict(raw: str) -> str | None:
 def load_verdicts(path: Path) -> dict[str, str]:
     """Parse a verdicts JSONL ({id, verdict}) into {id: normalised-verdict}."""
     out: dict[str, str] = {}
-    for i, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+    for i, line in enumerate(jsonl_lines(path), 1):
         line = line.strip()
         if not line:
             continue
         rec = json.loads(line)
+        if not isinstance(rec, dict):
+            raise ValueError(f"{path.name}:{i} is not a JSON object")
         if "id" not in rec or "verdict" not in rec:
             raise ValueError(f"{path.name}:{i} needs both 'id' and 'verdict'")
+        if not isinstance(rec["id"], str):
+            raise ValueError(f"{path.name}:{i} 'id' must be a string")
         norm_v = normalise_verdict(str(rec["verdict"]))
         if norm_v is None:
             raise ValueError(f"{path.name}:{i} unrecognised verdict {rec['verdict']!r}")
@@ -153,9 +189,12 @@ def score(bench: list[dict], verdicts: dict[str, str]) -> dict:
     }
 
 
-def reprove(bench: list[dict], claims_dir: Path,
-            allow_missing: bool = False) -> tuple[list[str], list[str], list[str]]:
-    """Find each embedded quote in ledger <claims-dir>/<key>.md (norm-substring).
+def reprove(bench: list[dict], claims_dir: Path, allow_missing: bool = False,
+            repo_root: Path | None = None) -> tuple[list[str], list[str], list[str]]:
+    """Find each embedded quote in ledger <claims-dir>/<key>.md: it is proved when
+    verify_quotes.quote_in_text finds it, whole and contiguous, in at least one of the
+    ledger's quotations, read in the mode of the ledger's source (repro.ledger_mode,
+    with `repo_root` as the project root). Text outside the quotations proves nothing.
     Returns (proved-ids, problems, skipped-ids). A line with no source_key, or whose
     ledger is absent, is a problem: a re-proof that skipped it proved nothing about it.
     With `allow_missing` (a benchmark spanning several projects' ledgers) such a line is
@@ -173,8 +212,14 @@ def reprove(bench: list[dict], claims_dir: Path,
                 problems.append(f"{c['id']}: " + (f"no ledger {ledger.name} in {claims_dir}"
                                                   if ledger else "no source_key"))
             continue
-        body = norm(ledger.read_text(encoding="utf-8", errors="ignore"))
-        if norm(c["quote"]) in body:
+        try:
+            mode = ledger_mode(ledger, repo_root)
+            quotations = extract_quotes(ledger)[0]
+        except (OSError, UnicodeDecodeError) as exc:
+            problems.append(f"{c['id']}: cannot read {ledger.name}: {exc}")
+            continue
+        if any(quote_in_text(c["quote"], quotation, split_accents=mode)
+               for quotation in quotations):
             proved.append(c["id"])
         else:
             problems.append(f"{c['id']}: quote not found in {ledger.name}")
@@ -192,10 +237,34 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--claims-dir", help="re-prove embedded quotes against ledgers in DIR")
     ap.add_argument("--allow-missing", action="store_true",
                     help="with --claims-dir: skip (and name) lines whose ledger is not in DIR")
-    ap.add_argument("--json", action="store_true", help="machine-readable output")
+    ap.add_argument("--root", metavar="DIR",
+                    help="with --claims-dir: the project root of the ledgers' sources "
+                         "(default: inferred from --claims-dir, see repro.project_root)")
+    ap.add_argument("--json", action="store_true",
+                    help="machine-readable output: stdout carries only the JSON")
     args = ap.parse_args(argv)
 
-    bench = load_bench(Path(args.bench))
+    # An empty path (an unset shell variable) would otherwise drop the step it names.
+    empty = [opt for opt, value in (("--bench", args.bench), ("--score", args.score),
+                                    ("--claims-dir", args.claims_dir), ("--root", args.root))
+             if value == ""]
+    if empty:
+        log_error(f"bad input: empty path given to {', '.join(empty)}")
+        return 2
+    # Below a path that is no directory no source is found, and every quotation would be
+    # re-proved in the PDF default as if the project had none.
+    if args.root is not None and not Path(args.root).is_dir():
+        log_error(f"bad input: --root is not a directory: {args.root}")
+        return 2
+    # json.JSONDecodeError and UnicodeDecodeError are ValueErrors; an input file that
+    # cannot be opened is bad input too, and so is nesting deeper than the decoder's
+    # recursion limit.
+    try:
+        bench = load_bench(Path(args.bench))
+        verdicts = load_verdicts(Path(args.score)) if args.score is not None else None
+    except (ValueError, OSError, RecursionError) as exc:
+        log_error(f"bad input: {exc}")
+        return 2
     balance = class_balance(bench)
     if 0 in balance.values():
         log_error(f"benchmark is not class-balanced: {balance} — recall/specificity "
@@ -207,25 +276,29 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(case, ensure_ascii=False))
         return 0
 
+    reproof_failed = False
     if args.claims_dir:
-        proved, problems, skipped = reprove(bench, Path(args.claims_dir), args.allow_missing)
+        claims_dir = Path(args.claims_dir)
+        root = Path(args.root) if args.root else project_root(claims_dir)
+        proved, problems, skipped = reprove(bench, claims_dir, args.allow_missing, root)
+        reproof_failed = bool(problems) or not proved
         for p in problems:
             log_error(p)
         log_info(f"found {len(proved)} of {len(bench)} embedded quote(s) in the ledgers in "
-                 f"{args.claims_dir}; {len(problems)} problem(s)")
+                 f"{args.claims_dir}; {len(problems)} problem(s)", args.json)
         if skipped:
-            log_info(f"skipped (no ledger in {args.claims_dir}): {', '.join(skipped)}")
+            log_info(f"skipped (no ledger in {args.claims_dir}): {', '.join(skipped)}",
+                     args.json)
         if not proved:
             log_error("no embedded quote was re-proved")
         if not args.score:
-            return 2 if problems or not proved else 0
+            return 1 if reproof_failed else 0
 
-    if args.score:
-        verdicts = load_verdicts(Path(args.score))
+    if verdicts is not None:
         result = score(bench, verdicts)
         if args.json:
             print(json.dumps(result, indent=2))
-            return 0
+            return 1 if reproof_failed else 0
         c = result["confusion"]
         log_info(f"benchmark {result['n_cases']} cases "
                  f"({balance[POSITIVE]} out-of-context, {balance[NEGATIVE]} apt); "
@@ -236,11 +309,12 @@ def main(argv: list[str] | None = None) -> int:
                  f"precision {result['precision']} · accuracy {result['accuracy']}")
         if result["unscored"]:
             log_info(f"unscored (no verdict): {', '.join(result['unscored'])}")
-        return 0
+        return 1 if reproof_failed else 0
 
     # No action flag: report the benchmark's shape.
     log_info(f"benchmark: {len(bench)} cases — {balance[POSITIVE]} out-of-context, "
-             f"{balance[NEGATIVE]} apt. Use --emit-blind, --score, or --claims-dir.")
+             f"{balance[NEGATIVE]} apt. Use --emit-blind, --score, or --claims-dir.",
+             args.json)
     return 0
 
 

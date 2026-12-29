@@ -20,7 +20,7 @@ def test_the_renderer_imports_no_parser():
                 if isinstance(node, ast.Import) for alias in node.names}
     imported |= {node.module.split(".")[0] for node in ast.walk(tree)
                  if isinstance(node, ast.ImportFrom) and node.module}
-    assert imported <= {"__future__", "re"}, imported
+    assert imported <= {"__future__", "re", "unicodedata"}, imported
 
 
 def render(markup: str) -> str:

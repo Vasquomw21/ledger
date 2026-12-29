@@ -133,14 +133,14 @@ def test_reproof_of_every_line_passes(tmp_path):
 
 def test_reproof_fails_on_a_line_with_no_ledger(tmp_path, capsys):
     _ledgers(tmp_path / "claims", {"okafor_2022"})
-    assert fe.main(["--bench", str(MINI_BENCH), "--claims-dir", str(tmp_path / "claims")]) == 2
+    assert fe.main(["--bench", str(MINI_BENCH), "--claims-dir", str(tmp_path / "claims")]) == 1
     assert "no ledger lindqvist_2020.md" in capsys.readouterr().err
 
 
 def test_reproof_that_proves_nothing_fails_even_when_missing_is_allowed(tmp_path, capsys):
     (tmp_path / "claims").mkdir()
     assert fe.main(["--bench", str(MINI_BENCH), "--claims-dir", str(tmp_path / "claims"),
-                    "--allow-missing"]) == 2
+                    "--allow-missing"]) == 1
     err = capsys.readouterr()
     assert "no embedded quote was re-proved" in err.err
 

@@ -4,7 +4,9 @@
 # corpus-free that: (1) the locus resolves to a unit in the committed manifest
 # literature/units/<key>.units.json; (2) the claim's quote is found
 # WITHIN that unit's text, whole and contiguous, under the quote check's matching
-# rules, numbers included (verify_quotes.quote_in_text);
+# rules, numbers included (verify_quotes.quote_in_text), in the mode of the source the
+# unit was read from (unit_mode: HTML units unrepaired, PDF units with split accents
+# repaired);
 # (3) the manifest's seal is internally consistent and its source_sha256
 # matches the ledger's stamp (three-way bind raw<->manifest<->ledger).
 #
@@ -34,11 +36,13 @@ sys.path.insert(0, str(REPO_ROOT / "literature"))
 sys.path.insert(0, str(REPO_ROOT / "tools"))
 from html_render import RENDER_VERSION  # noqa: E402
 from verify_quotes import (ledger_paths, markup_problems, quote_in_text,  # noqa: E402
-                           quote_text, read_frontmatter)
+                           quote_text, read_frontmatter, source_mode)
 from ledger_md import claim_blocks  # noqa: E402
 
 CLAIMS_DIR = REPO_ROOT / "literature" / "verified_claims"
 UNITS_DIR = REPO_ROOT / "literature" / "units"
+# The addressing enumerate_units gives the units it reads from a PDF text layer.
+PDF_ADDRESSING = "pdf-page-para"
 
 LOCUS_RE = re.compile(r"^\*\*Locus:\*\*\s*([\w-]+)", re.M)
 
@@ -98,6 +102,18 @@ def load_manifest(units_dir: Path, key: str) -> tuple[dict | None, str | None]:
     return manifest, None
 
 
+def unit_mode(manifest: dict, ledger: Path, fm: dict[str, str]) -> bool:
+    """The split_accents mode a manifest's unit text is read in, with the quote: False
+    (HTML mode) for html-block units, True (PDF mode) for pdf-page-para units, and for a
+    manifest naming neither, the mode of the ledger's source (verify_quotes.source_mode)."""
+    addressing = manifest.get("addressing")
+    if addressing == HTML_ADDRESSING:
+        return False
+    if addressing == PDF_ADDRESSING:
+        return True
+    return source_mode(ledger, fm)
+
+
 def unit_problems(claims_dir: Path, units_dir: Path) -> tuple[list[str], list[str]]:
     """(hard, soft): hard = required-blocking problems on fully-enumerable sources;
     soft = the same class on a fully_enumerable=false (coarse PDF) manifest, only
@@ -118,7 +134,9 @@ def unit_problems(claims_dir: Path, units_dir: Path) -> tuple[list[str], list[st
             if not manifest.get("fully_enumerable", True):
                 bucket = soft
             by_locus = {u["locus"].lower(): u["text"] for u in manifest.get("units", [])}
-            stamp = read_frontmatter(ledger).get("source_sha256", "")
+            fm = read_frontmatter(ledger)
+            mode = unit_mode(manifest, ledger, fm)
+            stamp = fm.get("source_sha256", "")
             if stamp and manifest.get("source_sha256") and stamp != manifest["source_sha256"]:
                 problems.append(f"{key}: manifest source_sha256 != ledger stamp "
                                 "(manifest enumerated from different bytes)")
@@ -138,7 +156,7 @@ def unit_problems(claims_dir: Path, units_dir: Path) -> tuple[list[str], list[st
                 if quote is None:
                     problems.append(f"{key}: claim at {locus} has no quote to bind")
                     continue
-                if not quote_in_text(quote, by_locus[locus]):
+                if not quote_in_text(quote, by_locus[locus], split_accents=mode):
                     problems.append(f"{key}: quote at {locus} is not a span within that unit")
         bucket.extend(problems)
     return hard, soft

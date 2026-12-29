@@ -23,7 +23,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "literature"))
 from verify_quotes import (ELLIPSIS_RE, MIN_SEGMENT_CHARS, code_flags,  # noqa: E402
-                           is_quote_line, markup_problems, norm, quote_text)
+                           is_quote_line, markup_problems, quote_text,
+                           span_assertion_length)
 
 CLAIM_HEADER_RE = re.compile(r"^##\s+claim\b", re.IGNORECASE)
 CLAIM_NUMBER_RE = re.compile(r"^##\s+claim\s+(\d+)\b", re.IGNORECASE)
@@ -179,9 +180,10 @@ def declared_claim(ledger: Path, slug: str) -> tuple[MarkdownBlock | None, str]:
 def carries_assertable_quotation(block: MarkdownBlock) -> bool:
     """Whether the block holds a quotation the quote check can return a verdict on: one
     with an ellipsis-split span long enough to PASS (a shorter span can only SKIP). The
-    one rule for whether a claim has evidence to rest on, for citations and the graph."""
+    one rule for whether a claim has evidence to rest on, for citations and the graph. A
+    span's length is the one the quote check gates it by (span_assertion_length)."""
     quotations = [q for line in block.quote_lines if (q := quote_text(line[1:]))]
-    return any(len(norm(span)) >= MIN_SEGMENT_CHARS
+    return any(span_assertion_length(span) >= MIN_SEGMENT_CHARS
                for q in quotations for span in ELLIPSIS_RE.split(q))
 
 

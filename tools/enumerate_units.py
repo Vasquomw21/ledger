@@ -25,11 +25,12 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-# Reuse the quote verifier's normalisation + body hash so a unit's identity
-# and the quote-within-unit check share ONE definition of "same text".
+# A unit's length and identity hash read the quote verifier's frozen ASCII
+# projection (legacy_norm) and body hash, so a committed manifest keeps its
+# hashes when the quote check's own normalisation changes.
 sys.path.insert(0, str(REPO_ROOT / "literature"))
 from html_render import RENDER_VERSION, html_text  # noqa: E402
-from verify_quotes import norm, sha256_text  # noqa: E402
+from verify_quotes import legacy_norm, sha256_text  # noqa: E402
 
 ENUMERATOR_VERSION = "1"
 # An HTML manifest also records html_render.RENDER_VERSION, which check_units compares.
@@ -79,11 +80,11 @@ def enumerate_html(raw: str) -> list[dict]:
         if el.find(HTML_BLOCK_TAGS) is not None:
             continue  # container, not a leaf block
         text = html_text(el, (NavigableString, CData))
-        if len(norm(text)) < UNIT_MIN_CHARS:
+        if len(legacy_norm(text)) < UNIT_MIN_CHARS:
             continue
         n += 1
         units.append({"locus": f"p{n}", "text": text,
-                      "unit_sha256": sha256_text(norm(text))})
+                      "unit_sha256": sha256_text(legacy_norm(text))})
     return units
 
 
@@ -102,10 +103,10 @@ def enumerate_pdf(raw_bytes: bytes) -> list[dict]:
             text = page.extract_text() or ""
         except Exception:  # noqa: BLE001
             text = ""
-        paras = [p for p in text.split("\n\n") if len(norm(p)) >= UNIT_MIN_CHARS]
+        paras = [p for p in text.split("\n\n") if len(legacy_norm(p)) >= UNIT_MIN_CHARS]
         for mi, para in enumerate(paras, start=1):
             units.append({"locus": f"page{pi}-p{mi}", "text": " ".join(para.split()),
-                          "unit_sha256": sha256_text(norm(para))})
+                          "unit_sha256": sha256_text(legacy_norm(para))})
     return units
 
 

@@ -98,9 +98,13 @@ The method is *near*-deterministic: Anchor A and the slug are deterministic; the
 judgement. `tools/repro.py` (`ledger repro <run-A>/ <run-B>/`) measures convergence between two runs
 over the same source:
 
-- **selection agreement** — Jaccard over the lifted **spans** (each normalised the way the
-  quote check normalises), keyed by voice. This is the naming-INDEPENDENT measure: did both runs
-  lift the same span, regardless of the slug each chose for it?
+- **selection agreement** — over the lifted **spans**, keyed by voice. Each distinct quotation in
+  a run, trimmed of ASCII whitespace, is one selection; two selections for the same key in the two
+  runs agree when they are identical or when the quote check's primary comparison
+  (`verify_quotes.quote_in_text`, no fallback) finds each in the other, each search in the mode of
+  the selection searched. The score is M / (|A| + |B| − M) over a maximum one-to-one matching M,
+  and is empty when neither run quotes. This is the naming-INDEPENDENT measure: did both runs lift
+  the same span, regardless of the slug each chose for it?
 - **claim-set agreement** — Jaccard over the derived `**ID:**` slugs. This adds the slug-naming
   layer on top of selection, so it can *under*-count (same span, different slug) AND *over*-count
   (same slug on different spans); read it against selection agreement, never alone.
@@ -108,8 +112,8 @@ over the same source:
 - **attribution match** — of the shared slugs, the fraction landing in the same ledger key;
 - **residual** — the slugs in exactly one run: the bounded disagreement, **named**.
 
-The three convergence numbers are separate Jaccard scores — over sub-question ids, normalised spans
-and claim addresses — so none bounds another: the same span filed under different sub-questions
+The three convergence numbers are separate scores — Jaccard over sub-question ids and claim
+addresses, and matched spans for selection — so none bounds another: the same span filed under different sub-questions
 scores 0 on coverage and 1 on selection, and different spans under one claim address score 0 on
 selection and 1 on claim-set. Read them together: two runs can agree on *what the corpus is about*
 while differing on *which exact sentence* carries a finding or *what to call it*.

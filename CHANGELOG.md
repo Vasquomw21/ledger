@@ -2,6 +2,141 @@
 
 ## Unreleased
 
+### Changed: the quote check (verifier 5)
+
+- A quote is compared with its extract as grapheme groups, and the comparison now keeps letters
+  of every script, ASCII digits, every other numeral and currency signs, each with the accents and
+  other combining marks it carries; variation selectors, the combining grapheme joiner and the
+  combining marks for symbols (U+20D0–U+20FF, such as the vector arrow U+20D7) are still not
+  compared. A quote that changes a letter in any script, drops or adds an accent, or swaps `$`
+  for `€` fails; one that drops an accent the source prints fails where it passed before. Three
+  exceptions remain: inside a big-O expression the maths fallback removes, letters and accents
+  are not compared (`O(e)` against `O(é)` and `O(n)` against `O(m)` reach `PASS~`); the maths
+  fallback reads `ǫ` as `ε` anywhere (`… ε` against `… ǫ` reaches `PASS~`); and a passage with no
+  letter is matched as verifier 4 matched it, comparing a currency sign only between two numbers
+  and ignoring a mark after its last digit (25 digits match the same digits followed by U+0301). A hit, in the primary
+  comparison and in both fallbacks, must begin and end between the source's grapheme groups as
+  written, so a quote cannot stop inside a conjunct, a ligature or an accented letter.
+- Each ledger is read in the mode of its source (its `file:`, else the source chosen for its key,
+  else the source name its extract's sidecar records): `.html`, `.htm` and `.xml` in HTML mode,
+  anything else in PDF mode. In PDF mode an accent the PDF printed before its letter
+  (`Sch¨ onhage`, `ˆV`) is joined to that letter in quote and extract alike; in HTML mode nothing
+  is joined.
+- In the letters and maths fallbacks a number in the source may be left out of a quote only when
+  it is a callout: glued to the character before it, the whole content of its ASCII square
+  brackets or parentheses (`【12】` and `{12}` do not count), or alone on its line; a line feed, a
+  carriage return and the pair of them each count as one line break. Any other number is a
+  barrier the quote must copy or stop before, except inside a big-O expression the maths fallback
+  removes with everything in it (`O (n)` matches `O (n = 12)` at `PASS~`). The maths fallback
+  now compares Greek and every other letter outside such an expression, and its find counts only
+  for a passage keeping 25 letters after big-O removal, or 25 ASCII letters and digits; a shorter
+  one fails instead of reading `SKIP`.
+- A passage's length against the 25-character threshold counts its letters, ASCII digits and other
+  numerals, not its accents or currency signs. A passage with no letter is matched and measured
+  as verifier 4 matched and measured it, by its ASCII digits, so 25 `٢` assert nothing and read
+  `SKIP`.
+- Beside a number, the comparators `≲ ≳ ≪ ≫ ≺ ≻` are now compared, and other printed forms of a
+  compared mark are read as that mark: `⩽ ≦` as `≤`, `⩾ ≧` as `≥`, and the fullwidth, superscript
+  and subscript forms of `< > = % - +`. `m ⩽ 2` against `m ⩾ 2`, a dropped `⩾`, and `s¹` against
+  `s⁻¹` now fail, where each used to pass; `≤` typed for a printed `⩽` matches.
+- Inside a `<math>` element (JATS XML's `mml:math` included; a namespace prefix is ignored), the
+  HTML extract writes an over-accent `<mover accent="true">` whose
+  base is one `mi`, `mn` or `mo` token holding one grapheme group that does not open with a
+  combining mark (`x`, `가`), under one `mo`
+  holding a spacing accent, ASCII `^` or `~`, or a combining mark, as the base followed by the
+  accent's combining mark (`x` + U+0308); ASCII `^` and `~` become U+0302 and U+0303. A base of
+  two graphemes (`<mi>xy</mi>` reads `xy^`), any other over-script (`x→`), the same markup outside
+  `<math>`, and every other MathML layout render as before.
+- `tools/check_units.py` reads an HTML unit in HTML mode and a PDF unit in PDF mode.
+- The rules and their limits are in `docs/integrity_framework.md`, "How the quote check matches".
+
+### Changed: `ledger repro` selection agreement
+
+- Within a run each distinct quotation, trimmed of ASCII whitespace, is one selection; two are one
+  only when the strings are identical, so case, ligature, canonical-equivalence, punctuation,
+  spacing and numeral variants count separately. Across runs two selections for the same key
+  agree when identical, or when the quote check's primary comparison (`quote_in_text`, no
+  fallback) finds each in the other, each search in the mode of the selection searched.
+  `selection_agreement` is M / (|A| + |B| − M) over a maximum one-to-one matching M,
+  `shared_spans` is M, and both runs without quotations give `None`.
+- The score can fall below the previous one for typographic variants the old key merged
+  (`efﬁcient` and `efficient` in one run against `efficient` alone scores 0.5), `Section Ⅳ` and
+  `Section IV` now disagree, and so do `εclose` and `ǫclose`, since the fallbacks are not used.
+  Identical selections agree even with nothing to compare (`$$` against `$$` scores 1.0).
+- Each ledger's mode is resolved under `--root`, or else under each run's nearest folder (the
+  run's own included) holding `ledger.config.md`, failing that a `literature/` folder; the
+  extract sidecar read is the one beside `<root>/literature/extracted/<key>.txt`; a run with no
+  root found is resolved without one, never under the other run's. The `compare` API takes
+  `repo_root` and `repo_root_b` (omitted, run B shares `repo_root`; `None`, run B has no root),
+  and without them keeps the conventional layout.
+
+### Changed: `faithfulness_eval` re-proof
+
+- A benchmark quote is proved only when `quote_in_text` finds it inside one of the ledger's
+  quotations, read in the ledger's source mode; text elsewhere in the ledger proves nothing.
+- A failed re-proof (a problem, or nothing re-proved) exits 1 instead of 2, with `--claims-dir`
+  alone, with `--score` and with `--score --json` (after the JSON is printed). `--allow-missing`
+  skips a case without a `source_key` or a ledger, but a run that re-proved nothing still exits 1.
+  `--emit-blind` does not re-prove.
+- A malformed benchmark or verdicts line (one Python's JSON decoder refuses, not an object,
+  nested past the decoder's limit, a text field that is not a string, a benchmark text field
+  holding a lone surrogate), an unrecognised verdict, an input file that cannot be opened, an
+  empty path argument, or a `--root` that is not a directory is reported as an
+  `[ERROR]` line and exits 2 in every mode, `--emit-blind` included, where it used to raise. An
+  unbalanced benchmark still exits 2. Only a line feed (CR and CRLF read as one) ends a record, so
+  U+2028 or an escaped vertical tab inside a JSON string is text, and two objects joined by one
+  are malformed. A ledger that cannot be opened or decoded is a re-proof problem, and the score
+  still prints.
+- `ledger repro --root` exits 2 for a path that is not a directory; it used to compare every
+  ledger as if the project had no source.
+- With `--json`, stdout carries only the JSON, and every `[INFO]` line goes to stderr.
+- `--claims-dir` resolves each ledger's mode under `--root DIR`, or else under the nearest folder
+  above the claims directory (the directory included) holding `ledger.config.md`, failing that a
+  `literature/` folder, failing that the conventional layout around each ledger.
+
+### Migration
+
+- `VERIFIER_VERSION` 5, `EXTRACTOR_VERSION` 3 and `RENDER_VERSION` 3. Every stamp, extract and
+  HTML unit manifest made before is refused until it is made again, in this order:
+  1. re-extract (`python3 literature/extract_text.py`);
+  2. re-enumerate each HTML unit manifest
+     (`python3 tools/enumerate_units.py --key <key> --source-type <type>`);
+  3. re-stamp (`python3 literature/verify_quotes.py --stamp`).
+- Re-stamping before re-extraction is refused. An HTML manifest keeps its loci, unit texts and
+  unit hashes where no MathML over-accent converts; a converted unit carries its new text. PDF
+  manifests do not change. A ledger whose quote dropped an accent or another newly compared
+  character fails when re-stamped, unless the difference falls under one of the exceptions under
+  "Changed: the quote check" (`O(e)` against `O(é)` re-stamps at `PASS~`).
+- With an unreadable `REGISTER.tsv` a ledger without `file:` is checked against its extract
+  only, with a warning naming the register, and stamping it is refused for that reason.
+
+### Interface for callers of `verify_quotes`
+
+- `norm`, `norm_with_positions`, `letters`, `mathless`, `classify_span` and `quote_in_text` take
+  a keyword-only `split_accents: bool = True` (PDF mode). Pass `False` for an HTML source
+  (`.html`, `.htm`, `.xml`): the default on an HTML source gives PDF-mode verdicts, which can be
+  wrong. `haystacks(text, split_accents)` builds the norm, letters and maths haystacks in one mode.
+- `norm_with_positions` output now holds letters of every script, kept combining marks, `#` for
+  other numerals and currency signs; `positions` stays one raw offset (a group start) per output
+  character. `letters` and `mathless` keep every script, Greek, currency signs and a `\x00`
+  barrier per number that is not a callout; `mathless` removes a big-O expression with every
+  letter, accent, number and barrier inside it.
+- The four-argument `classify_span` expects all three haystacks built in one mode, by
+  `haystacks`, and the same `split_accents`; without raw text it cannot see group boundaries.
+- `check_ledger` takes `split_accents: bool | None = None`; `None` reads the mode with
+  `source_mode(ledger_path, fm, extract_path, repo_root=None)`, passing the extract it checks,
+  so the sidecar beside that extract is read. New `source_mode(ledger_path, fm,
+  extract_path=None, repo_root=None)`.
+- `main` without `repo_root` takes the project its ledgers sit in when they are in
+  `<root>/literature/verified_claims/`, and the kit's own folder otherwise.
+- New verdicts at existing inputs: accent, script and currency changes fail, outside a big-O
+  expression the maths fallback removes and, for currency, outside the gaps between numbers of a
+  passage with no letter; a number left out that is not a callout fails in the fallbacks, unless
+  it lies inside such an expression; a maths-only find that is not eligible fails
+  instead of `SKIP`. Extract sidecars record `extractor_version 3`, and stamps carry
+  `verifier_version: "5"`. Unchanged: `quote_text`, `ELLIPSIS_RE`, the verdict labels, the tally
+  keys and how span verdicts aggregate per quote.
+
 ### Fixed
 
 - `literature/fetch_paper.sh` accepted a paper that did not contain the `--author` surname at

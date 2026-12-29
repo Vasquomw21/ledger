@@ -558,24 +558,35 @@ def test_each_rejected_hit_reads_a_bounded_number_of_tokens(monkeypatch):
     assert max(_CountingTokens.sliced) <= 1
 
 
-def test_each_rejected_hit_reads_a_bounded_stretch_of_the_gap_to_an_edge_glyph(monkeypatch):
-    source = "word " * 8000 + "x ٢"
-    calls = []
-    ends_gap = vq._ends_gap
-    monkeypatch.setattr(vq, "_ends_gap", lambda ch: calls.append(ch) or ends_gap(ch))
-    assert not vq.quote_in_text("word word ٢", source)
-    assert len(calls) >= 8000
-    assert len(calls) <= len(source)
+def test_each_rejected_hit_reads_only_its_own_extent_of_the_source(monkeypatch):
+    source = "word ٢ " * 8000
+    extents = []
+    hit_ok = vq._hit_ok
+    monkeypatch.setattr(vq, "_hit_ok", lambda span, tokens, raw, a, b, *rest:
+                        extents.append(b - a) or hit_ok(span, tokens, raw, a, b, *rest))
+    assert not vq.quote_in_text("word ٣", source)
+    assert len(extents) == 8000
+    assert max(extents) < len("word ٢ ")
 
 
-def test_each_rejected_hit_reads_the_leading_glyph_gap_nearest_it_first(monkeypatch):
-    source = "٢" + " " * 4000 + "٣ x " + "word " * 4000
-    calls = []
-    ends_gap = vq._ends_gap
-    monkeypatch.setattr(vq, "_ends_gap", lambda ch: calls.append(ch) or ends_gap(ch))
-    assert not vq.quote_in_text("٢ ٣ word", source)
-    assert len(calls) >= 4000
-    assert len(calls) <= len(source)
+class _CountingBlankLine:
+    """BLANK_LINE_RE, recording the length of every stretch it is asked to search."""
+
+    def __init__(self) -> None:
+        self.searched: list[int] = []
+
+    def search(self, text: str, pos: int, endpos: int):
+        self.searched.append(endpos - pos)
+        return vq.re.compile(r"\n\s*\n").search(text, pos, endpos)
+
+
+def test_each_hit_rejected_at_a_blank_line_searches_only_its_own_extent(monkeypatch):
+    source = "٢\n\nword " * 4000
+    counting = _CountingBlankLine()
+    monkeypatch.setattr(vq, "BLANK_LINE_RE", counting)
+    assert not vq.quote_in_text("٢ word", source)
+    assert len(counting.searched) == 4000
+    assert max(counting.searched) <= len("٢\n\nword")
 
 
 def test_a_quote_against_64000_numbers_is_checked():
@@ -628,17 +639,50 @@ def _digit_free_pairs(seed: int, count: int):
         yield span, source
 
 
+# The seeded pairs, by index, whose verdict differs from verifier 3's on both call
+# forms, with the verdict they now get. Greek letters are compared and count towards
+# the 25-character gate (EMPTY or SKIP becoming SKIP, FAIL or PASS; FAIL becoming
+# PASS*; PASS or PASS* becoming FAIL where the span leaves out or reorders an ε or λ),
+# and a number spaced off an opening parenthesis is a barrier to the fallbacks (PASS*
+# or PASS~ becoming FAIL).
+VERIFIER5_CHANGES = {
+    28: "SKIP", 34: "SKIP", 54: "FAIL", 56: "PASS*", 62: "FAIL", 69: "SKIP", 76: "FAIL",
+    209: "FAIL", 238: "FAIL", 276: "SKIP", 363: "SKIP", 400: "SKIP", 424: "SKIP", 451: "FAIL",
+    472: "SKIP", 489: "FAIL", 508: "FAIL", 511: "SKIP", 516: "PASS*", 540: "PASS", 553: "FAIL",
+    556: "FAIL", 569: "FAIL", 630: "FAIL", 631: "FAIL", 679: "FAIL", 705: "SKIP", 771: "FAIL",
+    773: "SKIP", 786: "SKIP", 822: "SKIP", 844: "FAIL", 845: "FAIL", 849: "FAIL", 877: "FAIL",
+    889: "SKIP", 925: "FAIL", 962: "FAIL", 982: "SKIP", 1002: "SKIP", 1007: "FAIL",
+    1014: "SKIP", 1030: "FAIL", 1055: "FAIL", 1057: "FAIL", 1071: "SKIP", 1092: "FAIL",
+    1105: "FAIL", 1106: "FAIL", 1118: "SKIP", 1189: "PASS*", 1195: "PASS", 1229: "SKIP",
+    1260: "FAIL", 1271: "FAIL", 1333: "FAIL", 1337: "FAIL", 1352: "FAIL", 1354: "FAIL",
+    1363: "SKIP", 1399: "PASS", 1447: "PASS", 1457: "FAIL", 1480: "FAIL", 1515: "FAIL",
+    1519: "FAIL", 1566: "FAIL", 1614: "PASS", 1636: "PASS*", 1669: "SKIP", 1717: "SKIP",
+    1730: "SKIP", 1740: "FAIL", 1766: "SKIP", 1831: "FAIL", 1860: "FAIL", 1868: "FAIL",
+    1897: "FAIL", 1909: "FAIL", 1910: "SKIP", 1924: "FAIL", 1972: "SKIP", 2002: "FAIL",
+    2021: "FAIL", 2042: "FAIL", 2054: "FAIL", 2099: "FAIL", 2110: "SKIP", 2132: "FAIL",
+    2143: "FAIL", 2148: "FAIL", 2222: "FAIL", 2223: "FAIL", 2307: "FAIL", 2388: "FAIL",
+    2421: "FAIL", 2434: "SKIP", 2496: "SKIP", 2524: "SKIP", 2549: "FAIL", 2561: "SKIP",
+    2577: "SKIP", 2593: "SKIP", 2612: "FAIL", 2616: "SKIP", 2671: "FAIL", 2694: "FAIL",
+    2749: "FAIL", 2771: "SKIP", 2779: "FAIL", 2804: "FAIL", 2812: "FAIL", 2832: "SKIP",
+    2848: "FAIL", 2891: "FAIL", 2967: "FAIL", 2972: "SKIP",
+}
+
+
 def test_numeral_free_quotes_keep_their_verifier3_verdicts():
     v3 = _verifier3()
     verdicts = set()
-    for span, source in _digit_free_pairs(seed=20261209, count=3000):
+    for index, (span, source) in enumerate(_digit_free_pairs(seed=20261209, count=3000)):
         assert not re.search(r"\d", span) and not vq.has_numeral(span), span
         hay, positions = vq.norm_with_positions(source)
         args = (span, hay, vq.letters(source), vq.mathless(source))
+        old_six = _verifier3_verdict(v3, span, source, with_raw=True)
+        old_four = _verifier3_verdict(v3, span, source, with_raw=False)
+        if index in VERIFIER5_CHANGES:
+            assert old_six != VERIFIER5_CHANGES[index], (index, span, source)
         assert vq.classify_span(*args, source, positions) == \
-            _verifier3_verdict(v3, span, source, with_raw=True), (span, source)
+            VERIFIER5_CHANGES.get(index, old_six), (index, span, source)
         assert vq.classify_span(*args) == \
-            _verifier3_verdict(v3, span, source, with_raw=False), (span, source)
+            VERIFIER5_CHANGES.get(index, old_four), (index, span, source)
         verdicts.add(vq.classify_span(*args, source, positions))
     assert {"PASS", "PASS*", "SKIP", "FAIL"} <= verdicts
 
