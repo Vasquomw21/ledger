@@ -1,7 +1,6 @@
 # === SCRIPT: html_render — an HTML tree as the text a browser lays out ===
-# Purpose: one rendering of HTML for both readers of it, extract_text.py (the full
-#          extract the quote check reads) and tools/enumerate_units.py (each unit's
-#          text), so a unit and the extract agree on spacing. Inline elements join
+# Purpose: the rendering of an HTML source that extract_text.py writes as the full
+#          extract the quote check reads. Inline elements join
 #          with no separator (`1<b>25</b>` is `125`); block elements, table cells,
 #          list items and `br` start and end a line; `sup` and `sub` stand apart
 #          (`10<sup>3</sup>` is `10 3`); only ASCII whitespace collapses, so a
@@ -15,8 +14,8 @@
 #          by, so "one grapheme" means the same to the renderer and the quote check.
 #
 #          Imports no parser: the caller parses with BeautifulSoup and passes the
-#          tree and the string classes that count as text, so tools/check_units.py
-#          can read RENDER_VERSION without the intake libraries installed.
+#          tree and the string classes that count as text, so this module imports
+#          without the intake libraries installed.
 # INPUTS : a parsed tree (duck-typed: elements carry `.name` and `.children`;
 #          strings are str subclasses) and the tuple of string classes to keep.
 # OUTPUTS: str
@@ -28,9 +27,6 @@ import unicodedata
 # Recorded in every extract's sidecar; verify_quotes refuses an extract made under
 # any other value, since the quote check depends on how the text was laid out.
 EXTRACTOR_VERSION = "3"
-# Recorded in every HTML unit manifest; check_units asks for re-enumeration when a
-# manifest carries any other value.
-RENDER_VERSION = "3"
 
 # Spacing accents and the combining mark each stands for. verify_quotes repairs them
 # where a PDF text layer printed them before their letter; the renderer writes a MathML

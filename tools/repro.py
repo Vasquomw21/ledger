@@ -54,7 +54,7 @@ def _jaccard(a: set[str], b: set[str]) -> float:
 
 # A blockquote line in a ledger claim: `> "the quoted span"`.
 _QUOTE_LINE = re.compile(r"^\s*>\s?(.*)$")
-# A claim's coordinate address, when the source has a committed unit manifest.
+# A claim's coordinate address, as its **Locus:** line states it.
 _LOCUS_LINE = re.compile(r"^\*\*Locus:\*\*\s*([\w-]+)", re.M)
 
 
@@ -190,11 +190,10 @@ def selection_agreement(quo_a: dict[tuple[str, str], bool],
 
 
 def run_loci(run_dir: Path) -> set[str]:
-    """{"key:locus"} over every claim carrying a **Locus:** — the canonical
-    coordinate address from the source's unit manifest. This is the strongest
-    selection signal: the locus is deterministic, so two runs that keep the same
-    unit produce the same address regardless of slug or span choice. Empty when
-    no source on the grid yet."""
+    """{"key:locus"} over every claim carrying a **Locus:**, the coordinate address
+    that whoever lifts the claim writes from the source's structure. Two runs that
+    name a kept unit alike share the address regardless of slug or span choice.
+    Empty when no claim carries one."""
     loci: set[str] = set()
     for led in _ledgers(run_dir):
         for block in claim_blocks(led):
@@ -221,17 +220,15 @@ def compare(dir_a: Path, dir_b: Path, repo_root: Path | None = None,
     selection, shared_spans = selection_agreement(run_quotes(dir_a, repo_root),
                                                   run_quotes(dir_b, root_b))
     loci_a, loci_b = run_loci(dir_a), run_loci(dir_b)
-    # locus_agreement is the strongest measure, available only once the source has a
-    # committed unit manifest (claims carry **Locus:**): the address is mechanical, so
-    # this isolates the one irreducible judgement — keep/drop. None when nothing is on
-    # the grid yet, so it never masquerades as 1.0 for un-addressed corpora.
+    # locus_agreement compares the **Locus:** addresses the claims carry, which sets
+    # slug naming aside. None when neither run has one, so it never masquerades as 1.0
+    # for un-addressed corpora.
     locus_agreement = round(_jaccard(loci_a, loci_b), 3) if (loci_a or loci_b) else None
     return {
         # Separate scores, none bounding another: coverage_match over sub-question ids
         # and claim_agreement over claim addresses (Jaccard), selection_agreement over
         # quotations matched one-to-one (naming-independent; selection_agreement()).
-        # locus_agreement, when present, compares canonical coordinates, so only
-        # keep/drop can differ.
+        # locus_agreement, when present, compares the written key:locus addresses.
         "locus_agreement": locus_agreement,
         "selection_agreement": selection,
         "claim_agreement": round(_jaccard(addr_a, addr_b), 3),

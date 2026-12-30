@@ -4,7 +4,6 @@
 import assess_record as ar
 import build_graph as bg
 import check_assessment as ca
-import check_coverage as cov
 import repro
 import verify_quotes as vq
 
@@ -80,17 +79,13 @@ def test_the_graph_names_one_claim_once_whatever_the_spelling(tmp_path):
     assert sorted(e["source"] for e in graph["edges"]) == ["smith_2020:a", "smith_2020:c"]
 
 
-def test_an_addresses_field_in_a_comment_is_no_graph_role(tmp_path):
-    claims, content = tmp_path / "verified_claims", tmp_path / "content"
+def test_an_addresses_field_in_a_comment_names_no_sub_question(tmp_path):
+    claims = tmp_path / "verified_claims"
     _write(claims, "smith_2020",
            '## Claim 1: a\n\n> "the first claim quoted from the paper"\n\n**ID:** a\n\n'
            "<!--\n**Addresses:** fake\n-->\n")
-    notes = content / "concept_notes"
-    notes.mkdir(parents=True)
-    (notes / "note.md").write_text("A point [@smith_2020:a].\n", encoding="utf-8")
-    problems = cov.coverage_problems(claims, content, ["content/concept_notes/"],
-                                     tmp_path / "assessments")
-    assert any("no graph role" in p for p in problems)
+    graph = bg.build_graph(claims, tmp_path / "inquiry.md", tmp_path / "assessments")
+    assert "fake" not in str(graph)
 
 
 def test_repro_counts_only_the_quotes_the_verifier_reads(tmp_path):

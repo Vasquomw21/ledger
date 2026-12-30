@@ -2,7 +2,7 @@
 # === SCRIPT: citation_tokens.py ===
 # Purpose: the one reader of Ledger citation tokens in authored Markdown. A token is
 #          the claim address of spec/INTERCHANGE.md §1 in brackets, `[@<key>:<slug>]`;
-#          the citation gate, the coverage gate and the renderers all read tokens here.
+#          the citation gate and the renderers read tokens here.
 # INPUTS : authored Markdown text.
 # OUTPUTS: as a library, Token records and malformed-opener findings. No CLI.
 """Citation tokens: `[@sandve_2013:prefer-programs]`.

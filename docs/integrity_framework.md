@@ -314,9 +314,6 @@ each passage is checked on its own.
   (`$$`, punctuation alone) is neither checked nor counted, so `…conditions […] $$` passes on its
   first passage alone. Every quote needs at least one verified passage, and a ledger with no
   quotes fails.
-- **Units.** `tools/check_units.py` finds a located claim's whole quote inside its unit by the
-  normalised comparison and the number checks, with no fallback, reading an HTML unit in HTML mode
-  and a PDF unit in PDF mode.
 
 What it does not check:
 
@@ -354,8 +351,7 @@ What it does not check:
   that copies the printed form then fails, since `2⁵³` is not `253`. Quote such a number as the
   extract reads it, or leave it out with an ellipsis and give the printed form in the claim's
   Location line.
-- **Layout outside the extract.** Display set by CSS, and the whitespace inside PDF units, can
-  differ from the extracted text. Unit checks on coarse PDF manifests remain advisory.
+- **Layout outside the extract.** Display set by CSS can differ from the extracted text.
 - **Numeral glyphs without letters.** In a passage with no letter, numeral glyphs compare as
   written. Such a passage found only as glyphs is `SKIP`, and its sign or fraction context is not
   checked (`٢` is found in `−٢` and in `٢/٣`).
@@ -440,5 +436,4 @@ What it does not check:
   side by side count separately, and `Section Ⅳ` and `Section IV` disagree.
 - **Out of scope.** File formats, which prose is cited, how a source is bound, OCR and how an
   extractor reads a page. A short passage in a script without spaces, such as Japanese, reads
-  `SKIP` when found until it reaches 25 characters, and fails when not found. Unit manifests still measure and hash a unit by its ASCII
-  letters and digits alone, so a unit in another script may get no locus.
+  `SKIP` when found until it reaches 25 characters, and fails when not found.

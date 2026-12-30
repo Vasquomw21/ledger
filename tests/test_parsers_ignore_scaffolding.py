@@ -13,7 +13,6 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "tools"))
 
 import check_structure  # noqa: E402
-import check_units  # noqa: E402
 import claim_graph  # noqa: E402
 import repro  # noqa: E402
 from check_citations import claim_header_issues, ledger_claim_id_sets  # noqa: E402
@@ -109,11 +108,6 @@ def test_claim_ids_ignore_header_and_fenced_decoys(tmp_path):
     ordinals, slugs = ledger_claim_id_sets(_ledger(tmp_path))
     assert slugs == {LEGIT_SLUG}
     assert ordinals == {"c1"}
-
-
-def test_loci_ignore_decoys(tmp_path):
-    loci = [locus for locus, _quote in check_units.claim_loci(_ledger(tmp_path))]
-    assert loci == [LEGIT_SLUG]
 
 
 def test_repro_loci_ignore_decoys(tmp_path):

@@ -10,7 +10,7 @@ import re
 import subprocess
 import sys
 import textwrap
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 
@@ -28,9 +28,6 @@ DISPATCH = {
     "assessment": "tools/check_assessment.py",
     "selection": "tools/check_selection.py",
     "source-flow": "tools/check_source_flow.py",
-    "coverage": "tools/check_coverage.py",
-    "attestation": "tools/check_attestation.py",
-    "units": "tools/check_units.py",
     "synthesis": "tools/check_synthesis.py",
     "graph": "tools/build_graph.py",
     "analyze": "tools/analyze_graph.py",
@@ -39,7 +36,6 @@ DISPATCH = {
     "faithfulness-baseline": "tools/faithfulness_baseline.py",
     "repro": "tools/repro.py",
     "assess": "tools/assess_record.py",
-    "sign": "tools/sign_records.py",
     "lint": "tools/lint_wiki.py",
 }
 
@@ -49,9 +45,7 @@ DISPATCH = {
 INSPECT = {
     "analysis": "analyze",
     "assessments": "assessment",
-    "attestation": "attestation",
     "citations": "citations",
-    "coverage": "coverage",
     "faithfulness": "faithfulness",
     "graph": "graph",
     "provenance": "manifest",
@@ -60,7 +54,6 @@ INSPECT = {
     "source-flow": "source-flow",
     "structure": "structure",
     "synthesis": "synthesis",
-    "units": "units",
     "wiki": "lint",
 }
 
@@ -69,9 +62,7 @@ INSPECT = {
 INSPECT_BLURB = {
     "analysis": "load-bearing claims, dependency closure, double-counts (no verdict)",
     "assessments": "judgement records sealed + grounded + fresh",
-    "attestation": "run-records carry a valid signature",
     "citations": "every prose cite has a committed ledger",
-    "coverage": "every cited claim has a role in the argument graph",
     "faithfulness": "does each quote warrant the edge it grounds? (worklist)",
     "graph": "the derived argument graph",
     "provenance": "ledgers carry their source identity + stamp",
@@ -80,7 +71,6 @@ INSPECT_BLURB = {
     "source-flow": "each ledger's discovery/screening route in",
     "structure": "claim-graph edges resolve + are grounded",
     "synthesis": "significance claims are anchored or hedged",
-    "units": "quotes fall within their declared unit",
     "wiki": "dead wikilinks, orphans, uncatalogued notes",
 }
 
@@ -91,26 +81,23 @@ PROFILES = {
         "project_state": "pristine",
         "numeric_citations": "warn", "provenance": "warn",
         "structure_layer": "optional", "assessment_layer": "optional",
-        "graph_coverage": "off", "edge_assessments": "off",
+        "edge_assessments": "off",
         "selection_audit": "off", "source_flow": "off",
-        "units_layer": "off", "synthesis_claims": "off",
-        "attestation": "off", "semantic_health": "warn"},
+        "synthesis_claims": "off", "semantic_health": "warn"},
     "strict-local": {  # configured ⟹ strict: all four strict postures bite locally
         "project_state": "configured",
         "numeric_citations": "block", "provenance": "required",
         "structure_layer": "required", "assessment_layer": "required",
-        "graph_coverage": "off", "edge_assessments": "warn",
+        "edge_assessments": "warn",
         "selection_audit": "warn", "source_flow": "warn",
-        "units_layer": "warn", "synthesis_claims": "warn",
-        "attestation": "off", "semantic_health": "warn"},
-    "release": {  # everything on, attestation advisory — a project shared with others
+        "synthesis_claims": "warn", "semantic_health": "warn"},
+    "release": {  # everything on — a project shared with others
         "project_state": "configured",
         "numeric_citations": "block", "provenance": "required",
         "structure_layer": "required", "assessment_layer": "required",
-        "graph_coverage": "required", "edge_assessments": "required",
+        "edge_assessments": "required",
         "selection_audit": "required", "source_flow": "required",
-        "units_layer": "required", "synthesis_claims": "required",
-        "attestation": "warn", "semantic_health": "required"},
+        "synthesis_claims": "required", "semantic_health": "required"},
 }
 
 # One-line gloss per profile so the bare `ledger profiles` listing is self-explanatory —
@@ -118,7 +105,7 @@ PROFILES = {
 PROFILE_BLURB = {
     "pristine": "the untouched starter kit — lax by design, nothing to prove yet",
     "strict-local": "configured ⟹ strict: all four strict postures bite locally",
-    "release": "every gate required, attestation advisory — a project shared with others",
+    "release": "every gate required — a project shared with others",
 }
 
 def canonical_profile(name: str) -> str | None:
@@ -170,15 +157,10 @@ STEPS = (
          CorpusPolicy.NONE),
     Step("assessment records", "assessment", True, True, "assessment_layer",
          CorpusPolicy.NONE),
-    Step("claim coverage (opt-in)", "coverage", True, True, "graph_coverage",
-         CorpusPolicy.NONE),
-    Step("run-record attestation (opt-in)", "attestation", True, True, "attestation",
-         CorpusPolicy.NONE),
     Step("selection audit (Layer 2)", "selection", True, True, "selection_audit",
          CorpusPolicy.NONE),
     Step("source flow (Layer 2)", "source-flow", True, True, "source_flow",
          CorpusPolicy.NONE),
-    Step("unit manifests (opt-in)", "units", True, True, "units_layer", CorpusPolicy.NONE),
     Step("synthesis claims (opt-in)", "synthesis", True, True, "synthesis_claims",
          CorpusPolicy.NONE),
     Step("wiki health", "lint", True, True, None, CorpusPolicy.NONE,
@@ -204,7 +186,7 @@ DEMO_STEPS = [
     if step.demo
 ]
 
-# What each gate assumes when ledger.config.md omits the key. NOT uniformly off: six
+# What each gate assumes when ledger.config.md omits the key. NOT uniformly off: five
 # default to optional/warn, so treating an absent posture as off under-reports. Pinned to
 # the real gate readers by a drift test.
 POSTURE_DEFAULTS = {
@@ -212,14 +194,11 @@ POSTURE_DEFAULTS = {
     "provenance": "warn",
     "structure_layer": "optional",
     "assessment_layer": "optional",
-    "graph_coverage": "off",
     "edge_assessments": "off",
     "selection_audit": "off",
     "source_flow": "off",
-    "units_layer": "off",
     "synthesis_claims": "off",
     "semantic_health": "warn",
-    "attestation": "off",
 }
 
 # The values each reader accepts; anything else (an unfilled <placeholder> included)
@@ -229,14 +208,11 @@ POSTURE_CHOICES = {
     "provenance": ("off", "warn", "required"),
     "structure_layer": ("off", "optional", "required"),
     "assessment_layer": ("off", "optional", "required"),
-    "graph_coverage": ("off", "warn", "required"),
     "edge_assessments": ("off", "warn", "required"),
     "selection_audit": ("off", "warn", "required"),
     "source_flow": ("off", "warn", "required"),
-    "units_layer": ("off", "warn", "required"),
     "synthesis_claims": ("off", "warn", "required"),
     "semantic_health": ("off", "warn", "required"),
-    "attestation": ("off", "warn", "required"),
 }
 
 # One concrete next action per gate, phrased as something the researcher can run or edit
@@ -252,12 +228,8 @@ REMEDIATION = {
                  "`ledger inspect structure` for the failing edge.",
     "assessment": "reseal or fix the record: python3 tools/assess_record.py (see "
                   "`ledger inspect assessments` for the failing id).",
-    "coverage": "give the cited claim a role in the argument graph, or set "
-                "graph_coverage: off in ledger.config.md.",
-    "attestation": "sign the run-records: python3 tools/sign_records.py --key <ssh-key>",
     "selection": "register the source (or name the gap) in content/source_register.md.",
     "source-flow": "add the ledger's discovery/screening route to content/source_flow.md.",
-    "units": "re-run python3 tools/enumerate_units.py so the manifest matches the quote.",
     "synthesis": "anchor the claim to a key:slug / [[link]] / `tool` ref, or hedge it.",
     "lint": "fix the dead wikilink / orphan / uncatalogued note (see `ledger inspect wiki`).",
 }
@@ -591,6 +563,12 @@ each committed stamp (CI's check) rather than re-proving the source bytes, and s
 `ledger check` is the local counterpart: it refuses to call those quotes proved."""
 
 
+def _retired_check_problems(config: dict) -> list[str]:
+    """Settings in the target's config that ask for a check this kit does not run. Read
+    by the kit: a target on an older kernel has a doctor that accepts them."""
+    return _kit_import("ledger_doctor").retired_check_problems(config)
+
+
 def _demo(root: Path, args: list[str]) -> int:
     """A read-only walkthrough that mirrors the full commit-time gate set (so its exit
     code is the worst of every applicable gate — no gate can hide behind a green tour),
@@ -637,6 +615,11 @@ def _demo(root: Path, args: list[str]) -> int:
         rc = _run(root, DISPATCH[cmd], step_args)
         if rc != 0:                      # nonzero incl. negative signal death → failure
             worst = max(worst, rc, 1)
+    if unrun := _retired_check_problems(_parse_config(root)):
+        print("\n----- settings asking for a check this kit does not run -----")
+        for problem in unrun:
+            print(f"  [ERROR] {problem}")
+        worst = max(worst, 1)
     print("\n=== end of tour ===", flush=True)
     return worst
 
@@ -646,6 +629,7 @@ def _demo(root: Path, args: list[str]) -> int:
 # the tool.
 CAUSE_NO_CORPUS = "no-corpus"
 CAUSE_KERNEL_MISSING_TOOL = "kernel-missing-tool"
+CAUSE_RETIRED_CHECK = "retired-check"
 
 
 @dataclass(frozen=True)
@@ -732,6 +716,18 @@ _MARK = {"pass": "ok", "inactive": "off", "fail": "FAIL", "error": "ERROR",
          "unavailable": "unavail", "not-applicable": "n/a"}
 
 
+def _with_retired_checks(report: GateReport, config: dict) -> GateReport:
+    """The project-health report, failed when the config switches on a check this kit
+    does not run."""
+    problems = _retired_check_problems(config)
+    if not problems:
+        return report
+    # The target's doctor may be this kit's, and then has already said it.
+    added = "".join(f"[ERROR] {p}\n" for p in problems if p not in report.stream)
+    return replace(report, status="fail", blocking=True, stream=report.stream + added,
+                   cause=CAUSE_RETIRED_CHECK)
+
+
 def _check(root: Path, args: list[str]) -> int:
     """The researcher's one command: run every applicable gate, say what holds, and give
     exactly one next action. Read-only. Exit 0 = nothing blocking, 1 = a blocking
@@ -778,6 +774,8 @@ def _check(root: Path, args: list[str]) -> int:
 
     reports = [_gate_report(root, step, config, ledgers, have_corpus, strict, content_dir)
                for step in GATE_STEPS]
+    reports = [_with_retired_checks(r, config) if r.step.command == "doctor" else r
+               for r in reports]
 
     width = max(len(r.step.label) for r in reports)
     for report in reports:
@@ -852,6 +850,9 @@ def _next_action(reports: list, strict: bool) -> str:
                     f"'{report.step.label}' cannot be established — re-bootstrap the "
                     "project onto the current kit (its own pre-commit cannot run this "
                     "gate either).")
+        if report.cause == CAUSE_RETIRED_CHECK:
+            return ("set each setting named above to off in ledger.config.md, or stay on "
+                    "the kit at tag v0.3.0.")
         return REMEDIATION[report.step.command]
     if not strict:
         return ("nothing blocking. This project is lenient; to make the strict postures "
@@ -984,7 +985,7 @@ def _profiles(args: list[str]) -> int:
 CONFIG_USAGE = """ledger config effective [DIR]
 
 Report how this project's ledger.config.md is actually being read: its declared
-project_state, the value each of the 13 gate postures resolves to and whether that
+project_state, the value each gate posture resolves to and whether that
 came from the config or the kernel default, and which named profile the postures sit
 closest to.
 
@@ -1005,7 +1006,7 @@ Ledger project, the profile is unknown, or the config cannot be written to safel
 
 CONFIG_SET_USAGE = """ledger config set profile <name> [DIR] [--dry-run] [--yes]
 
-Adopt a named profile's 13 gate postures in ledger.config.md: preview the diff, confirm,
+Adopt a named profile's gate postures in ledger.config.md: preview the diff, confirm,
 then one atomic write. Everything outside the changed values is preserved byte-for-byte,
 including comments, padding and a missing trailing newline. Re-running is a no-op.
 
@@ -1034,7 +1035,7 @@ CONFIG_TARGETS = ("profile",)
 
 
 def profile_updates(name: str) -> dict[str, str]:
-    """The 12 postures a profile materialises. project_state is excluded: stamping
+    """The postures a profile materialises. project_state is excluded: stamping
     `configured` onto a half-filled project makes doctor report `broken`, whose gates run
     LENIENT while the config claims strictness."""
     profile = PROFILES[canonical_profile(name) or name]
@@ -1621,7 +1622,6 @@ Configure a project
 
 Protocol development
   ledger assess             write/reseal an attested judgement record
-  ledger sign               sign the run-records (attestation posture)
   ledger repro A/ B/        measure extraction convergence between two runs
   ledger faithfulness-eval --bench B.jsonl --emit-blind | --score V.jsonl
                             measure a detector's out-of-context rate

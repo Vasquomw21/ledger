@@ -84,8 +84,8 @@ single emailable HTML file.)
 `ledger_demo.sh` runs the **full commit-time gate set** read-only, in dependency order — project
 health, the operator dashboard, the quote check (re-checking against the bytes is corpus-gated; when the
 corpus is absent the committed stamp is attested, not re-hashed), provenance stamps, citation
-coverage, the claim-graph structure and assessment gates, the opt-in claim-coverage / attestation /
-**selection** / **source-flow** / unit / synthesis gates, and wiki health — then the read-only
+coverage, the claim-graph structure and assessment gates, the opt-in
+**selection** / **source-flow** / synthesis gates, and wiki health — then the read-only
 views: the Mermaid argument graph, the validity analysis, and the **adversarial-faithfulness
 worklist**. The tour's exit code is the worst of every gate it runs; nothing is written.
 
@@ -166,8 +166,7 @@ models—so the trust boundary is visible on the page, not only in this table:
    freshness and resolvable grounding references—not that the grounding is apt, the judgement
    correct, or the assessor who they claim to be**: a record is verified sealed, body-fresh and
    linked to resolvable grounding, never verified right. The seal is an unkeyed digest and the
-   `assessor` and date are recorded as stated, not authenticated; signatures are what the opt-in
-   `attestation` posture adds.
+   `assessor` and date are recorded as stated, not authenticated; the kit signs nothing.
 3. **Authored interpretation** — the *optional* `content/finding.md`. When it is listed under
    `gated_paths`, its references are validated and its citations drawn; otherwise they are shown as
    written. Either way the wording and conclusion are the author's. **A pack remains usable without it**: Layers 1 and
@@ -190,16 +189,16 @@ matrix, is in [`docs/integrity_framework.md`](docs/integrity_framework.md)):
 
 ## 6. Posture profiles
 
-A project's strictness is one config block. **Day to day you pick a named profile**, not thirteen
+A project's strictness is one config block. **Day to day you pick a named profile**, not nine
 flags. `ledger profiles <name>` prints the block to paste into `ledger.config.md`:
 
 - **pristine** — the untouched starter kit (lax by design; ships green).
 - **strict-local** — *configured ⟹ strict*: all four strict postures bite locally.
-- **release** — every gate required, attestation advisory (`warn`): a project shared with others.
+- **release** — every gate required: a project shared with others.
 
 The underlying flags (`numeric_citations`, `provenance`, `structure_layer`,
-`assessment_layer`, `graph_coverage`, `edge_assessments`, `selection_audit`, `source_flow`,
-`attestation`, `semantic_health`, `units_layer`, `synthesis_claims`) remain available for fine control — see the appendix in
+`assessment_layer`, `edge_assessments`, `selection_audit`, `source_flow`,
+`semantic_health`, `synthesis_claims`) remain available for fine control — see the appendix in
 `ledger.config.md`.
 
 ### Human-in-the-loop

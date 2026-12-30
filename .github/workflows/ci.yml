@@ -52,17 +52,6 @@ jobs:
       - name: Assessment records (sealed + grounded + fresh)
         run: python3 tools/check_assessment.py
 
-      # Claim coverage (opt-in, graph_coverage:): every claim a citation token names has
-      # a role in the argument graph. No-op when off (the default).
-      - name: Claim coverage (cited claims are situated)
-        run: python3 tools/check_coverage.py
-
-      # Run-record attestation (opt-in, attestation:): every committed run-record
-      # carries a valid allowed-signer SSH signature (ssh-keygen -Y verify). No-op
-      # when off (the default). Proves WHO attested the committed bytes remotely.
-      - name: Run-record attestation (allowed-signer signatures)
-        run: python3 tools/check_attestation.py
-
       # Selection audit (opt-in, selection_audit:): the corpus is registered in
       # content/source_register.md and no declared position is left empty. No-op when
       # off (the default). Layer 2 — enforces no silent empty side, not completeness.
@@ -75,12 +64,6 @@ jobs:
       # representativeness proof.
       - name: Source flow (search/screening trail)
         run: python3 tools/check_source_flow.py
-
-      # Unit-manifest attestation (units_layer). When on, every located claim's quote
-      # must be found within its addressed unit in the committed manifest.
-      # Corpus-free (the manifest carries the unit text); no-op when off (the default).
-      - name: Unit manifests (quote-within-unit; units_layer)
-        run: python3 tools/check_units.py
 
       # Synthesis-claim gate (synthesis_claims). When on, every significance/superiority
       # claim in the synthesis prose must carry an evidence anchor or a hedge — form, not

@@ -775,7 +775,7 @@ def recorded_judgements(repo_root: Path) -> list[dict]:
     """Layer 2 — the tamper-evident judgements, relevant-first. Integrity is
     membership in the validated set (the coverage the gate blocks on), reported as a
     fact about the record's grounding and seal — never that the judgement is correct
-    or that its assessor is authenticated (only `attestation` signs).
+    or that its assessor is authenticated (the kit signs nothing).
     The pair a Layer-1 warning names is 'relevant'; those records lead the list."""
     claims_dir = repo_root / "literature" / "verified_claims"
     content_dir = repo_root / "content"

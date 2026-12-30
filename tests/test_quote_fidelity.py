@@ -4,7 +4,6 @@
 # `_limit_pin` asserts a documented limit at its current verdict. Mode is PDF (split
 # accents repaired) unless a test passes HTML mode. "Padded" spans sit in a sentence long
 # enough to pass the 25-character assertion gate.
-import importlib.util
 import re
 import time
 from pathlib import Path
@@ -1011,15 +1010,6 @@ def test_the_verifier_version_moves_with_the_matching_rules():
 
 def test_legacy_norm_is_the_ascii_projection():
     assert vq.legacy_norm("Größe ﬁrst ١٢ €5") == "grossefirst5"
-
-
-def test_enumerate_units_uses_the_frozen_legacy_projection():
-    path = Path(__file__).resolve().parents[1] / "tools" / "enumerate_units.py"
-    spec = importlib.util.spec_from_file_location("enumerate_units_probe", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    assert module.legacy_norm is vq.legacy_norm
-    assert not hasattr(module, "norm")
 
 
 @pytest.mark.parametrize("needle, length", [

@@ -107,8 +107,7 @@ def test_the_check_holds_when_no_temporary_file_can_be_made(tmp_path):
     assert "differs from what is staged" in done.stderr
 
 
-@pytest.mark.parametrize("name", ["literature/verified_claims/a.md",
-                                  "literature/units/a.units.json", ".ledger/allowed_signers",
+@pytest.mark.parametrize("name", ["literature/verified_claims/a.md", "literature/notes/a.txt",
                                   "content/inquiry.md", "content/source_register.md",
                                   "content/source_flow.md", "content/_ledger/skin_rules.md"])
 def test_an_ignored_file_a_gate_reads_blocks_the_commit(tmp_path, name):
@@ -129,25 +128,51 @@ def _configure(repo: Path, *lines: str) -> None:
     subprocess.run(["git", "add", "ledger.config.md"], cwd=repo, check=True)
 
 
-@pytest.mark.parametrize("signers", ["policy/allowed_signers", "literature/notes/policy.pdf",
-                                     "content/graph.json"])
-def test_an_ignored_signer_list_where_the_config_names_it_blocks_the_commit(tmp_path, signers):
+@pytest.mark.parametrize("key,value", [
+    ("attestation", "required"), ("units_layer", "required"), ("graph_coverage", "required")])
+def test_a_switched_on_retired_check_blocks_the_commit(tmp_path, key, value):
     repo = _repo(tmp_path)
-    _configure(repo, f"attestation_signers: {signers}")
-    _ignore(repo, signers)
-    path = repo / signers
+    _configure(repo, f"{key}: {value}")
+    done = _hook(repo)
+    assert done.returncode == 1
+    assert f"{key}: {value}" in done.stderr and "v0.3.0" in done.stderr
+
+
+@pytest.mark.parametrize("lines", [
+    ("attestation: off", "units_layer: off", "graph_coverage: off"),
+    ('attestation: "off"', "units_layer: no", "graph_coverage: none"),
+    ("attestation: false", "units_layer: <off | warn | required>"),
+    ("attestation_signers: policy/signers",),
+    ("attestation_signers: <path to the signer list>",)])
+def test_retired_checks_left_off_do_not_block_the_commit(tmp_path, lines):
+    repo = _repo(tmp_path)
+    for gated in ("concept_notes", "literature_reviews"):
+        (repo / "content" / gated).mkdir()
+    _configure(repo, *lines)
+    done = _hook(repo)
+    assert done.returncode == 0, done.stderr
+    assert "v0.3.0" not in done.stderr
+
+
+@pytest.mark.parametrize("skin", ["policy/rules.md", "literature/notes/policy.pdf",
+                                  "content/graph.json"])
+def test_an_ignored_skin_file_where_the_config_names_it_blocks_the_commit(tmp_path, skin):
+    repo = _repo(tmp_path)
+    _configure(repo, f"skin_rules_file: {skin}")
+    _ignore(repo, skin)
+    path = repo / skin
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("x\n", encoding="utf-8")
     done = _hook(repo)
     assert done.returncode == 1
-    assert f"{signers} is ignored by git, yet a gate reads it" in done.stderr
+    assert f"{skin} is ignored by git, yet a gate reads it" in done.stderr
 
 
-def test_a_signer_list_outside_the_project_blocks_the_commit(tmp_path):
+def test_a_skin_file_outside_the_project_blocks_the_commit(tmp_path):
     repo = _repo(tmp_path / "project")
     (tmp_path / "shared").mkdir()
-    (tmp_path / "shared" / "allowed_signers").write_text("x\n", encoding="utf-8")
-    _configure(repo, "attestation_signers: ../shared/allowed_signers")
+    (tmp_path / "shared" / "rules.md").write_text("x\n", encoding="utf-8")
+    _configure(repo, "skin_rules_file: ../shared/rules.md")
     done = _hook(repo)
     assert done.returncode == 1
     assert "write it as a plain path inside the project" in done.stderr
@@ -157,11 +182,11 @@ def test_a_policy_path_through_a_link_and_dot_dot_blocks_the_commit(tmp_path):
     repo = _repo(tmp_path)
     (repo / "sub" / "child").mkdir(parents=True)
     (repo / "sub" / "policy").mkdir()
-    (repo / "sub" / "policy" / "allowed_signers").write_text("x\n", encoding="utf-8")
+    (repo / "sub" / "policy" / "rules.md").write_text("x\n", encoding="utf-8")
     (repo / "jump").symlink_to(repo / "sub" / "child")
     _ignore(repo, "/jump")
     subprocess.run(["git", "add", "sub"], cwd=repo, check=True)
-    _configure(repo, "attestation_signers: jump/../policy/allowed_signers")
+    _configure(repo, "skin_rules_file: jump/../policy/rules.md")
     done = _hook(repo)
     assert done.returncode == 1
     assert "write it as a plain path inside the project" in done.stderr
@@ -169,7 +194,7 @@ def test_a_policy_path_through_a_link_and_dot_dot_blocks_the_commit(tmp_path):
 
 def test_a_policy_file_named_in_another_case_is_never_exempt(tmp_path):
     repo = _repo(tmp_path)
-    _configure(repo, "attestation_signers: literature/register_review.md")
+    _configure(repo, "skin_rules_file: literature/register_review.md")
     _ignore(repo, "/literature/REGISTER_review.md")
     (repo / "literature" / "REGISTER_review.md").write_text("x\n", encoding="utf-8")
     done = _hook(repo)
@@ -205,16 +230,16 @@ def test_a_hook_whose_ignored_file_check_cannot_run_blocks(tmp_path):
 
 def test_an_ignored_policy_file_reached_through_a_link_blocks_the_commit(tmp_path):
     repo = _repo(tmp_path)
-    _configure(repo, "attestation_signers: policy/allowed_signers")
+    _configure(repo, "skin_rules_file: policy/skin.md")
     (repo / "rules").mkdir()
-    (repo / "rules" / "signers").write_text("x\n", encoding="utf-8")
+    (repo / "rules" / "skin.md").write_text("x\n", encoding="utf-8")
     (repo / "policy").mkdir()
-    (repo / "policy" / "allowed_signers").symlink_to(repo / "rules" / "signers")
+    (repo / "policy" / "skin.md").symlink_to(repo / "rules" / "skin.md")
     _ignore(repo, "policy/")
     subprocess.run(["git", "add", "rules"], cwd=repo, check=True)
     done = _hook(repo)
     assert done.returncode == 1
-    assert "policy/allowed_signers is a link" in done.stderr
+    assert "policy/skin.md is a link" in done.stderr
 
 
 def test_a_tracked_ledger_link_to_an_ignored_file_blocks_the_commit(tmp_path):

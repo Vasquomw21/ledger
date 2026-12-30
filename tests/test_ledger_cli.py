@@ -23,14 +23,11 @@ POSTURE_READERS = {
     "provenance": ("check_manifest", "provenance_mode"),
     "structure_layer": ("check_structure", "structure_mode"),
     "assessment_layer": ("check_assessment", "assessment_mode"),
-    "graph_coverage": ("check_coverage", "coverage_mode"),
     "edge_assessments": ("check_assessment", "edge_assessment_mode"),
     "selection_audit": ("check_selection", "selection_mode"),
     "source_flow": ("check_source_flow", "source_flow_mode"),
-    "units_layer": ("check_units", "units_mode"),
     "synthesis_claims": ("check_synthesis", "synthesis_mode"),
     "semantic_health": ("ledger_doctor", "semantic_mode"),
-    "attestation": ("check_attestation", "attestation_mode"),
 }
 
 
@@ -60,7 +57,7 @@ def project(tmp_path):
 
 @pytest.fixture
 def green(monkeypatch):
-    """Make every gate pass without spawning 13 subprocesses. Returns the recorded
+    """Make every gate pass without spawning 10 subprocesses. Returns the recorded
     (rel, args) calls so a test can assert HOW a gate was invoked."""
     calls = []
 
@@ -115,10 +112,6 @@ def test_profiles_named_prints_postures(capsys):
     assert lc.main(["profiles", "release"]) == 0
     out = capsys.readouterr().out
     assert "selection_audit" in out and "required" in out
-
-
-def test_release_keeps_attestation_advisory():
-    assert lc.PROFILES["release"]["attestation"] == "warn"
 
 
 def test_profiles_unknown_errors():
@@ -279,11 +272,8 @@ def test_demo_steps_keep_their_legacy_shape():
         ("citation coverage", "citations", ["__content__"]),
         ("claim-graph structure", "structure", []),
         ("assessment records", "assessment", []),
-        ("claim coverage (opt-in)", "coverage", []),
-        ("run-record attestation (opt-in)", "attestation", []),
         ("selection audit (Layer 2)", "selection", []),
         ("source flow (Layer 2)", "source-flow", []),
-        ("unit manifests (opt-in)", "units", []),
         ("synthesis claims (opt-in)", "synthesis", []),
         ("wiki health", "lint", ["__content__", "--strict"]),
         ("argument graph (Mermaid)", "graph", ["--mermaid"]),
@@ -308,7 +298,7 @@ def test_every_gate_step_posture_is_a_real_posture():
 # --- posture resolution ------------------------------------------------------
 
 def test_posture_defaults_match_the_real_gate_readers():
-    # An absent posture is NOT uniformly off: six default to optional/warn. If this
+    # An absent posture is NOT uniformly off: five default to optional/warn. If this
     # table drifts from the readers, check would mislabel a live gate as inactive.
     for key in POSTURE_KEYS:
         assert lc.POSTURE_DEFAULTS[key] == _reader(key)({}), key
@@ -524,6 +514,62 @@ def test_missing_kernel_tool_does_not_advise_rebuilding_the_corpus(project, monk
     assert "corpus" not in nxt[0] and "kernel has no" in nxt[0]
 
 
+# --- settings asking for a check the kit does not run ------------------------
+
+SWITCHED_ON = [("attestation", "required"), ("units_layer", "warn"),
+               ("graph_coverage", "required")]
+NOT_SWITCHED_ON = [
+    ("attestation", "off"), ("units_layer", "off"), ("graph_coverage", "off"),
+    ("attestation", '"off"'), ("units_layer", "no"), ("graph_coverage", "none"),
+    ("attestation", "false"), ("units_layer", "<off | warn | required>"),
+    ("attestation_signers", "policy/signers"),
+    ("attestation_signers", "<path to the signer list>"),
+]
+
+
+@pytest.mark.parametrize("key,value", SWITCHED_ON)
+def test_check_blocks_a_switched_on_retired_check(project, green, monkeypatch, capsys,
+                                                  key, value):
+    monkeypatch.setattr(lc, "_is_strict", lambda config, root: False)
+    green()
+    root = project(corpus=True, config=f"project_name: t\n{key}: {value}\n")
+    monkeypatch.setattr(lc, "_project_root", lambda: root)
+    assert lc.main(["check"]) == 1
+    out = capsys.readouterr().out
+    assert f"{key}: {value}" in out and "v0.3.0" in out
+    nxt = [ln for ln in out.splitlines() if ln.startswith("Next:")]
+    assert len(nxt) == 1 and "off" in nxt[0]
+
+
+@pytest.mark.parametrize("key,value", SWITCHED_ON)
+def test_check_applies_the_rule_to_a_target_whose_own_doctor_does_not(project, capsys,
+                                                                      key, value):
+    # A project on an older kit runs its own doctor, which accepts the setting.
+    root = project(config=f"{key}: {value}\n")
+    (root / "tools").mkdir()
+    (root / "tools" / "ledger_doctor.py").write_text("", encoding="utf-8")
+    assert lc.main(["check", str(root)]) == 1
+    out = capsys.readouterr().out
+    assert f"{key}: {value}" in out and "v0.3.0" in out
+
+
+@pytest.mark.parametrize("key,value", NOT_SWITCHED_ON)
+def test_check_says_nothing_about_a_retired_check_left_off(project, green, monkeypatch,
+                                                           capsys, key, value):
+    monkeypatch.setattr(lc, "_is_strict", lambda config, root: False)
+    green()
+    root = project(corpus=True, config=f"project_name: t\n{key}: {value}\n")
+    assert lc.main(["check", str(root)]) == 0
+    assert key not in capsys.readouterr().out
+
+
+def test_demo_fails_on_a_switched_on_retired_check(project, monkeypatch, capsys):
+    monkeypatch.setattr(lc, "_run", lambda root, rel, args: 0)
+    root = project(config="graph_coverage: required\n")
+    assert lc.main(["demo", str(root)]) == 1
+    assert "graph_coverage: required" in capsys.readouterr().out
+
+
 # --- argument discipline -----------------------------------------------------
 
 def test_check_rejects_an_unknown_option(capsys):
@@ -650,8 +696,8 @@ def test_inspect_covers_every_documented_area():
     # of these silently breaks the docs that name it.
     assert set(lc.INSPECT) == {
         "graph", "analysis", "faithfulness", "quotes", "provenance", "citations",
-        "structure", "assessments", "coverage", "selection", "source-flow",
-        "attestation", "units", "synthesis", "wiki",
+        "structure", "assessments", "selection", "source-flow",
+        "synthesis", "wiki",
     }
 
 
@@ -1047,7 +1093,7 @@ def test_profile_differences_ignores_project_state():
 
 
 def test_nearest_profile_is_fewest_differing_postures():
-    config = dict(lc.PROFILES["release"], attestation="off")   # 1 away from release
+    config = dict(lc.PROFILES["release"], edge_assessments="off")   # 1 away from release
     assert lc.nearest_profiles(config) == (["release"], 1)
 
 
@@ -1082,8 +1128,8 @@ def test_config_effective_distinguishes_explicit_from_default(project, capsys):
     assert lc.main(["config", "effective", str(root)]) == 0
     out = capsys.readouterr().out
     assert re.search(r"structure_layer\s+required\s+explicit", out)
-    # attestation is unset in STRICT_CONFIG, so it must read as the kernel default.
-    assert re.search(r"attestation\s+off\s+kernel default", out)
+    # source_flow is unset in STRICT_CONFIG, so it must read as the kernel default.
+    assert re.search(r"source_flow\s+off\s+kernel default", out)
 
 
 def _states(monkeypatch, state, problems=()):
@@ -1266,7 +1312,7 @@ def test_only_an_explicit_yes_counts_as_consent(real_config, monkeypatch, reply)
 def test_config_set_yes_applies_and_matches_the_profile(real_config, capsys):
     assert lc.main(["config", "set", "profile", "release", str(real_config),
                     "--yes"]) == 0
-    assert "Applied 12 change(s)" in capsys.readouterr().out
+    assert "Applied 9 change(s)" in capsys.readouterr().out
     config = lc._parse_config(real_config)
     for key, value in lc.profile_updates("release").items():
         assert lc.effective_posture(config, key) == value, key
@@ -1355,9 +1401,9 @@ def test_config_set_never_writes_through_a_symlinked_staging_path(real_config, c
 
 def test_config_set_refuses_a_malformed_config(real_config, capsys):
     path = real_config / "ledger.config.md"
-    path.write_text(path.read_text() + "units_layer warn\n", encoding="utf-8")
+    path.write_text(path.read_text() + "source_flow warn\n", encoding="utf-8")
     before = path.read_bytes()
-    assert lc.main(["config", "set", "profile", "release", str(real_config),
+    assert lc.main(["config", "set","profile", "release", str(real_config),
                     "--yes"]) == 2
     assert path.read_bytes() == before
     assert "neither a comment nor" in capsys.readouterr().err
@@ -1365,8 +1411,8 @@ def test_config_set_refuses_a_malformed_config(real_config, capsys):
 
 def test_config_diff_reports_a_malformed_config(real_config, capsys):
     path = real_config / "ledger.config.md"
-    path.write_text(path.read_text() + "units_layer warn\n", encoding="utf-8")
-    assert lc.main(["config", "diff", "profile", "release", str(real_config)]) == 2
+    path.write_text(path.read_text() + "source_flow warn\n", encoding="utf-8")
+    assert lc.main(["config", "diff","profile", "release", str(real_config)]) == 2
     assert "neither a comment nor" in capsys.readouterr().err
 
 

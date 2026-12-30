@@ -595,7 +595,7 @@ def _hitl_map(repo_root: Path, payload: dict, model: dict) -> str:
              'against the repository and the CLI and persists there — nothing typed on this page is '
              'captured. A production reviewer server would instead take a dispute or assessment '
              'through a form, seal it with <code>assess_record.py</code>, re-run the gates and CI, '
-             'update the graph live, and manage signer identity and attestation.</p></div>')
+             'update the graph live, and authenticate who assessed.</p></div>')
 
     return (
         '<p>The machine guarantees the <em>facts</em> (quotes found in their sources, '

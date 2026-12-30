@@ -386,8 +386,8 @@ def gated_files(prefixes: list[str], root: Path) -> list[Path]:
     """Every gated prose file in the project, once each by resolved path. The walk
     starts at each entry's resolved targets and does not follow links to folders:
     every gated file resolves to a path below some entry's resolved target, so it is
-    reached there, and a file elsewhere that links into one adds nothing. The gate,
-    coverage and record-reference checks all enumerate through this."""
+    reached there, and a file elsewhere that links into one adds nothing. The citation
+    gate and the record-reference check both enumerate through this."""
     scopes = gated_scopes(prefixes, root)
     found: list[Path] = []
     seen: set[Path] = set()

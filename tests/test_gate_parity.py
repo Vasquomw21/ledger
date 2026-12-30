@@ -14,8 +14,8 @@ LOCAL_ONLY = {"verify_quotes"}   # needs the git-ignored corpus → pre-commit o
 # the pre==CI parity check alone cannot see.
 EXPECTED_GATES = {
     "verify_quotes", "check_citations", "check_manifest", "ledger_doctor",
-    "check_structure", "check_assessment", "check_coverage", "check_attestation",
-    "check_selection", "check_source_flow", "check_units", "check_synthesis", "lint_wiki",
+    "check_structure", "check_assessment",
+    "check_selection", "check_source_flow", "check_synthesis", "lint_wiki",
 }
 
 

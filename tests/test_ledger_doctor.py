@@ -1,6 +1,7 @@
 # Tests for the project-health doctor. Fixtures are built in tmp_path; no
 # fixture touches the git-ignored corpus, so the suite runs in CI.
 import datetime as dt
+from pathlib import Path
 
 import pytest
 
@@ -240,6 +241,46 @@ def test_a_retired_claim_ids_line_is_reported_and_does_not_block(tmp_path, capsy
     assert _run_main(proj) == 0
     err = capsys.readouterr().err
     assert "[WARNING] claim_ids: is retired" in err
+
+
+# --- settings asking for a check the kit does not run ---
+
+SWITCHED_ON = [("attestation", "required"), ("attestation", "WARN"),
+               ("attestation", "required   # signing on"),
+               ("units_layer", "warn"), ("graph_coverage", "required")]
+
+# Lines under which none of the three checks is on.
+NOT_SWITCHED_ON = [
+    *(f"{key}: {value}" for key in ("attestation", "units_layer", "graph_coverage")
+      for value in ("off", '"off"', "no", "none", "false", "<off | warn | required>")),
+    "units_layer: OFF  # note", "graph_coverage:",
+    "attestation_signers: .ledger/allowed_signers", "attestation_signers: policy/signers",
+    "attestation_signers: ./.ledger/allowed_signers",
+    "attestation_signers: <path to the signer list>",
+]
+
+
+@pytest.mark.parametrize("key,value", SWITCHED_ON)
+@pytest.mark.parametrize("config,skin", [(CONFIGURED_REQUIRED, SKIN_WRITTEN),
+                                         (PRISTINE_CONFIG, SKIN_EMPTY)])
+def test_a_switched_on_retired_check_blocks(tmp_path, capsys, key, value, config, skin):
+    proj = _project(tmp_path, config + f"{key}: {value}\n", skin)
+    assert _run_main(proj) == 1
+    err = capsys.readouterr().err
+    assert f"[ERROR] {key}" in err and "v0.3.0" in err
+    assert ld.blocking_problems(ld.parse_config(proj / "ledger.config.md"), proj)
+
+
+@pytest.mark.parametrize("line", NOT_SWITCHED_ON)
+def test_a_retired_check_left_off_says_nothing(tmp_path, capsys, line):
+    proj = _project(tmp_path, CONFIGURED_REQUIRED + line + "\n", SKIN_WRITTEN)
+    assert _run_main(proj) == 0
+    assert line.split(":")[0] not in capsys.readouterr().err
+
+
+def test_the_template_config_asks_for_no_retired_check():
+    template = Path(__file__).resolve().parent / "fixtures" / "starter_ledger.config.md"
+    assert ld.retired_check_problems(ld.parse_config(template)) == []
 
 
 # --- claim-numbering nudge (non-fatal) ---

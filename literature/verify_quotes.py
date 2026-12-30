@@ -205,9 +205,8 @@ HTML_SOURCE_SUFFIXES = (".html", ".htm", ".xml")
 def legacy_norm(s: str) -> str:
     """NFKD-decompose, casefold, strip to [a-z0-9]: the projection of verifier 4.
 
-    Frozen: unit eligibility and unit hashes (tools/enumerate_units.py) and the
-    letterless-span path of the quote check read it, so changing it would renumber
-    existing unit manifests and move letterless verdicts."""
+    Frozen: the letterless-span path of the quote check reads it, so changing it
+    would move letterless verdicts."""
     decomposed = unicodedata.normalize("NFKD", s).casefold()
     return re.sub(r"[^a-z0-9]", "", decomposed)
 
@@ -866,7 +865,7 @@ def _match(span: str, needle: str, hay: str, raw: str | None,
 def quote_in_text(quote: str, text: str, *, split_accents: bool = True) -> bool:
     """Is the whole quote found, contiguously, in `text` under the quote check's
     primary comparison (numbers included; no ellipsis split, length gate or
-    fallback)? The unit gate's test of a quote against one unit's text. Both sides
+    fallback)? Both sides
     are read in one mode. A letterless quote is matched as verifier 4 matched it,
     except that one with nothing to compare is never found."""
     if not holds_letter(quote, split_accents=split_accents):
@@ -2050,7 +2049,7 @@ def binding_problems(fm: dict[str, str], key: str) -> list[str]:
     """Did the extract come from the source the ledger names? ([] = bound, or
     absent). Corpus-free: both fields are committed frontmatter. Catches a stale,
     wrong-version or substituted extract — not forgery, since an author writing
-    both fields by hand agrees with themselves (that is attestation's job)."""
+    both fields by hand agrees with themselves."""
     bound = fm.get(EXTRACT_SOURCE_KEY, "")
     if not bound:
         return []

@@ -16,14 +16,11 @@ POSTURES: list[tuple[str, str, str]] = [
     ("provenance",        "Source provenance + stamps",  "required"),
     ("structure_layer",   "Claim-graph structure",       "required"),
     ("assessment_layer",  "Judgement records",           "required"),
-    ("graph_coverage",    "Claim-graph coverage",        "required"),
     ("edge_assessments",  "Edge-aptness coverage",       "required"),
     ("selection_audit",   "Selection audit (Layer 2)",   "required"),
     ("source_flow",       "Source-flow trail (Layer 2)", "required"),
-    ("units_layer",       "Unit-manifest binding",       "required"),
     ("synthesis_claims",  "Synthesis-claim anchoring",   "required"),
     ("semantic_health",   "Semantic-health review",      "required"),
-    ("attestation",       "Signed run-records",          "required"),
 ]
 
 POSTURE_KEYS: list[str] = [key for key, _label, _bv in POSTURES]

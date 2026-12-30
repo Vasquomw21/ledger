@@ -48,11 +48,6 @@ structure_layer:     optional
 # required (block on a malformed/unsealed/stale judgement record). Kit 'optional';
 # bootstrap 'required'.
 assessment_layer:    optional
-# Claim-coverage policy (guards "mechanically green but never modelled"). off
-# (default — opt-in) · warn · required. When on, a claim a citation token names but
-# carrying no role in the argument graph (no edge, no **Addresses:**, no assessment)
-# is reported/blocked. An empty graph still passes.
-graph_coverage:      off
 # Edge-assessment policy. off (default — opt-in) · warn · required. When required, every
 # supports/rebuts edge must be covered by a matching `kind: edge` record (target+grounding),
 # named by an in-band `[rec: <id>]` or matching a standalone record — a non-trivial
@@ -84,24 +79,6 @@ source_flow:         off
 # review (skill-ledger-curate) before each commit.
 semantic_health:     warn
 semantic_max_age_days: 180
-# Remote attestation of run-records. off (default — opt-in) · warn · required. When
-# required, every committed verification run-record must carry a detached SSH
-# signature (tools/sign_records.py) from a key on attestation_signers, verified by
-# check_attestation.py (ssh-keygen -Y verify) in CI/clones. HONEST LIMIT: this
-# proves WHO attested over the committed bytes, not an independent re-hash of the
-# git-ignored source — it closes PR-forged run-records, not local mis-verification.
-attestation:         off
-attestation_signers: .ledger/allowed_signers
-# Unit-manifest (coordinate-system) gate. off (default — opt-in) · warn · required.
-# When on, every ledger claim carrying a **Locus:** must resolve to a unit in the
-# committed literature/units/<key>.units.json manifest (tools/enumerate_units.py),
-# and its quote must be found WITHIN that unit, normalised as the quote check
-# normalises (tools/check_units.py) —
-# making the claim address mechanical (slug = locus) and the span bounded. Opt-in
-# and NOT in the strict set, so a configured project is not forced to adopt it; a
-# fully_enumerable=false (coarse PDF) manifest downgrades any required finding to a
-# warning. See spec/EXTRACTION.md §Coordinate addressing.
-units_layer:         off
 # Synthesis-claim gate. off (default — opt-in) · warn · required. When on, the synthesis
 # prose (content/inquiry.md, finding.md, assessments/*.md) is scanned for a
 # tight watchlist of significance/superiority/novelty/certainty/completeness words; any

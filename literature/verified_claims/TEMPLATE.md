@@ -55,15 +55,11 @@ confirm the attribution is faithful.
 claim's **ID:** (as above). A claim without an **ID:** cannot be cited: its position
 (c1, c2, …) would re-point if claims were inserted or reordered. -->
 
-<!-- OPTIONAL — **Locus:** (coordinate addressing, the units_layer gate). When the
-source has a committed unit manifest (literature/units/<key>.units.json, emitted by
-tools/enumerate_units.py), set **Locus:** to the manifest locus of the unit this
-claim was lifted from, and make **ID:** equal that locus — so the address is
-mechanical, not a chosen name. Under units_layer: required, tools/check_units.py
-then attests the quote is found WITHIN that unit (normalised as the quote check
-normalises). Omit **Locus:** for a
-claim whose quote spans two units (left honestly off the grid). See
-spec/EXTRACTION.md §Coordinate addressing; **Location:** stays free-text. -->
+<!-- OPTIONAL — **Locus:** (coordinate addressing). The structural address of the
+unit of the source this claim was lifted from (e.g. p3, page2-p1); make **ID:**
+equal it, so the address follows the source rather than a chosen name. Omit
+**Locus:** for a claim whose quote spans two units. See spec/EXTRACTION.md
+§Coordinate addressing; **Location:** stays free-text. -->
 
 
 <!-- OPTIONAL — claim-graph edges (structure layer). Under a claim, you may record

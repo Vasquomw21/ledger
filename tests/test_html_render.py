@@ -1,5 +1,5 @@
-# literature/html_render.py lays HTML out as a browser does, for both the extract and
-# the unit manifests. The renderer itself must stay importable without a parser.
+# literature/html_render.py lays HTML out as a browser does, for the extract. The
+# renderer itself must stay importable without a parser.
 import ast
 import sys
 from pathlib import Path
@@ -100,29 +100,23 @@ def _html_project(tmp_path, markup):
     return source
 
 
-def test_a_digit_free_quote_across_a_comment_passes_in_the_extract_and_the_units(tmp_path):
+def test_a_digit_free_quote_across_a_comment_passes_in_the_extract(tmp_path):
     markup = ("<html><body><p>The result was <!-- editor note -->reported in the final "
               "publication of the trial</p></body></html>")
     source = _html_project(tmp_path, markup)
-    import enumerate_units
     from extract_text import extract_html
     quote = "The result was reported in the final publication"
     extract, _ = extract_html(source)
     hay, positions = vq.norm_with_positions(extract)
     assert vq.classify_span(quote, hay, vq.letters(extract), vq.mathless(extract),
                             extract, positions) == "PASS"
-    units = enumerate_units.enumerate_html(markup)
-    assert [u["text"] for u in units] == [
-        "The result was reported in the final publication of the trial"]
 
 
-def test_a_unit_and_the_extract_render_alike(tmp_path):
+def test_inline_markup_in_a_number_renders_as_it_reads(tmp_path):
     markup = ("<html><body><p>The sample of 1<b>25</b> patients had a CO<sub>2</sub> "
               "level of 1&#8239;250</p></body></html>")
     source = _html_project(tmp_path, markup)
-    import enumerate_units
     from extract_text import extract_html
     extract, _ = extract_html(source)
-    (unit,) = enumerate_units.enumerate_html(markup)
-    assert unit["text"] == extract == \
+    assert extract == \
         "The sample of 125 patients had a CO 2 level of 1 250"

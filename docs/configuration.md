@@ -169,7 +169,7 @@ so chains cannot form.
 
 ## Postures — what each gate does when it fires
 
-Each gate reads one key. The kit's defaults are **not uniformly off**: six default to
+Each gate reads one key. The kit's defaults are **not uniformly off**: five default to
 `optional`/`warn`, so an absent key does not mean an inactive gate.
 
 ### The four strict postures
@@ -191,14 +191,19 @@ Default off or warn. Turn them on as a project earns them.
 
 | key | values | what it adds |
 | --- | --- | --- |
-| `graph_coverage` | `off` · `warn` · `required` | every claim a citation token names must have a role in the argument graph |
 | `edge_assessments` | `off` · `warn` · `required` | supports/rebuts edges must carry a judgement |
 | `selection_audit` | `off` · `warn` · `required` | every stamped ledger registered in `content/source_register.md` with a discovery trail, and every declared position covered or named as a gap |
 | `source_flow` | `off` · `warn` · `required` | a PRISMA-like route into the corpus per ledger, in `content/source_flow.md` |
-| `units_layer` | `off` · `warn` · `required` | quotes fall within their declared unit manifest |
 | `synthesis_claims` | `off` · `warn` · `required` | significance/novelty claims in synthesis prose are anchored or hedged — enforces *form*, not truth |
-| `attestation` | `off` · `warn` · `required` | run-records carry a detached SSH signature (`attestation_signers`) |
 | `semantic_health` | `off` · `warn` · `required` | a semantic review exists and is fresher than `semantic_max_age_days` (default 180) |
+
+### Settings for checks the kit does not run
+
+`attestation`, `units_layer` and `graph_coverage` ask for run-record signing, unit manifests or
+claim coverage. A config that sets one to `warn` or `required` is blocked by `ledger doctor`,
+`ledger check`, `ledger demo` and the pre-commit hook, so a check a project relied on never passes
+unrun. Any other value, or no line, says nothing, and so does `attestation_signers`, a path. Set
+the key to `off` or delete the line, or stay on the kit at tag `v0.3.0`, which runs all three.
 
 ## Profiles
 
@@ -209,7 +214,7 @@ block; you paste it in. Nothing is auto-applied — a config edit is yours to ma
 | --- | --- |
 | `pristine` | the untouched starter kit — lax by design, nothing to prove yet |
 | `strict-local` | a configured subject: all four strict postures bite locally |
-| `release` | every gate required, attestation advisory (`warn`) — a project shared with others |
+| `release` | every gate required — a project shared with others |
 
 ## Reading your config back
 
@@ -218,8 +223,8 @@ ledger config effective [DIR]
 ```
 
 Prints the declared `project_state`, the derived health (`pristine` / `configured` / `broken`),
-whether the gates run strict or lenient, and — for each of the 12 postures — the value it resolves
-to and whether that came from your config or the kernel default. The six postures that default to
+whether the gates run strict or lenient, and — for each of the 9 postures — the value it resolves
+to and whether that came from your config or the kernel default. The five postures that default to
 `optional`/`warn` are why this matters: an absent key is not an inactive gate, and the report names
 which is which.
 

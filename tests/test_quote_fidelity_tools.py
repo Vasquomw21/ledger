@@ -1,5 +1,5 @@
 # Acceptance fixtures for the tools around the quote check: the HTML renderer's MathML
-# over-accents, the unit gate's mode and migration, repro's selection agreement and
+# over-accents and extract versions, repro's selection agreement and
 # faithfulness_eval's re-proof. Naming follows tests/test_quote_fidelity.py: a test whose
 # name ends in `_control` holds at verifier 4 too and pins the intended result.
 import hashlib
@@ -9,12 +9,10 @@ from pathlib import Path
 
 import pytest
 
-import check_units as cu
 import faithfulness_eval as fe
 import html_render
 import repro
 import verify_quotes as vq
-from enumerate_units import build_manifest
 
 HTML = False
 FACTOR = "The factor {} remains stable throughout the reference observations"
@@ -137,99 +135,11 @@ def test_an_attribute_other_than_exactly_true_leaves_the_quote_to_follow_the_ext
     assert classify(FACTOR.format(quote), source, HTML) == "PASS"
 
 
-def test_the_extract_and_render_versions_move_with_the_renderer():
-    assert (html_render.EXTRACTOR_VERSION, html_render.RENDER_VERSION) == ("3", "3")
+def test_the_extract_version_moves_with_the_renderer():
+    assert html_render.EXTRACTOR_VERSION == "3"
 
 
-# --- §12 units: the mode, stale manifests, re-enumeration -----------------------------------
-
-def write_manifest(units_dir: Path, key: str, units: list[tuple[str, str]],
-                   addressing: str | None = "html-block", **extra) -> None:
-    """A sealed manifest; an HTML one records the current renderer unless `extra` says
-    otherwise. addressing=None leaves the field out."""
-    from enumerate_units import manifest_digest
-    units_dir.mkdir(parents=True, exist_ok=True)
-    manifest = {"key": key, "source_type": "essay", "source_sha256": "0" * 64,
-                "enumerator_version": "1", "enumerated_date": "x",
-                "fully_enumerable": addressing != "pdf-page-para",
-                "units": [{"locus": locus, "text": text, "unit_sha256": sha256(text)}
-                          for locus, text in units]}
-    if addressing is not None:
-        manifest["addressing"] = addressing
-    if addressing == "html-block":
-        manifest["render_version"] = html_render.RENDER_VERSION
-    manifest.update(extra)
-    manifest["manifest_sha256"] = manifest_digest(manifest)
-    (units_dir / f"{key}.units.json").write_text(
-        json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-
-
-def write_located(claims_dir: Path, key: str, claims: list[tuple[str, str]],
-                  frontmatter: str = "") -> Path:
-    """A ledger with one claim per (locus, quote), each carrying a **Locus:**."""
-    claims_dir.mkdir(parents=True, exist_ok=True)
-    blocks = [f'## Claim {n}: c{n}\n\n> "{quote}"\n\n**ID:** {locus}\n**Locus:** {locus}\n'
-              for n, (locus, quote) in enumerate(claims, start=1)]
-    path = claims_dir / f"{key}.md"
-    path.write_text(frontmatter + "\n".join(blocks), encoding="utf-8")
-    return path
-
-
-def test_u3_an_html_unit_is_read_in_html_mode(tmp_path):
-    write_manifest(tmp_path / "units", "foo", [("p1", PRINTED)])
-    write_located(tmp_path / "claims", "foo", [("p1", MOVED)])
-    assert cu.unit_problems(tmp_path / "claims", tmp_path / "units") == (
-        ["foo: quote at p1 is not a span within that unit"], [])
-
-
-def test_u3_the_faithful_quote_binds_to_its_html_unit_control(tmp_path):
-    write_manifest(tmp_path / "units", "foo", [("p1", PRINTED)])
-    write_located(tmp_path / "claims", "foo", [("p1", PRINTED)])
-    assert cu.unit_problems(tmp_path / "claims", tmp_path / "units") == ([], [])
-
-
-def test_a_pdf_unit_is_read_in_pdf_mode_control(tmp_path):
-    write_manifest(tmp_path / "units", "foo", [("page1-p1", PRINTED)],
-                   addressing="pdf-page-para")
-    write_located(tmp_path / "claims", "foo", [("page1-p1", MOVED)])
-    assert cu.unit_problems(tmp_path / "claims", tmp_path / "units") == ([], [])
-
-
-def _unaddressed_problems(tmp_path: Path, suffix: str) -> list[str]:
-    """Hard problems for the moved-accent quote in a manifest naming no addressing, the
-    ledger's file: ending in `suffix`."""
-    write_manifest(tmp_path / "units", "foo", [("p1", PRINTED)], addressing=None)
-    write_located(tmp_path / "claims", "foo", [("p1", MOVED)],
-                  frontmatter=f'---\nfile: "literature/foo{suffix}"\n---\n\n')
-    return cu.unit_problems(tmp_path / "claims", tmp_path / "units")[0]
-
-
-def test_a_manifest_naming_no_addressing_reads_an_html_ledgers_unit_in_html_mode(tmp_path):
-    assert _unaddressed_problems(tmp_path, ".html") == [
-        "foo: quote at p1 is not a span within that unit"]
-
-
-def test_a_manifest_naming_no_addressing_reads_a_pdf_ledgers_unit_in_pdf_mode_control(
-        tmp_path):
-    assert _unaddressed_problems(tmp_path, ".pdf") == []
-
-
-def test_u2_a_cyrillic_quote_binds_only_to_the_unit_that_holds_it(tmp_path):
-    cyrillic = "Производство стали в регионе устойчиво росло весь год"
-    write_manifest(tmp_path / "units", "foo", [
-        ("p1", f"В отчёте сказано: {cyrillic}, по данным министерства."),
-        ("p2", "The production of steel in the region grew steadily all year")])
-    write_located(tmp_path / "claims", "foo", [("p1", cyrillic), ("p2", cyrillic)])
-    assert cu.unit_problems(tmp_path / "claims", tmp_path / "units") == (
-        ["foo: quote at p2 is not a span within that unit"], [])
-
-
-def test_u5_a_manifest_from_render_version_2_is_stale(tmp_path):
-    write_manifest(tmp_path / "units", "foo", [("p1", PRINTED)], render_version="2")
-    write_located(tmp_path / "claims", "foo", [("p1", PRINTED)])
-    hard, _ = cu.unit_problems(tmp_path / "claims", tmp_path / "units")
-    assert len(hard) == 1 and "render_version 2, current 3" in hard[0]
-
+# --- §12 extracts: stale versions and re-extraction ------------------------------------------
 
 def test_u4_an_extract_from_extractor_version_2_is_refused(tmp_path):
     extract = tmp_path / "foo.txt"
@@ -248,21 +158,18 @@ def _html_literature(tmp_path: Path, body: str) -> Path:
     return lit
 
 
-def test_a8_re_enumeration_gives_a_converted_unit_its_new_text(tmp_path):
+def test_a8_the_extract_carries_a_converted_accent(tmp_path):
     lit = _html_literature(tmp_path, f"<p>{FACTOR.format(f'<math>{ACCENT}</math>')}</p>")
-    manifest = build_manifest(lit, "foo", "essay", "00000000")
-    assert manifest["render_version"] == "3"
-    assert [u["text"] for u in manifest["units"]] == [FACTOR.format("ẍ")]
+    from extract_text import extract_source
+    assert extract_source(lit / "foo.html") == FACTOR.format("ẍ")
 
 
-def test_u1_an_html_unit_without_mathml_keeps_its_text_locus_and_hash_control(tmp_path):
+def test_u1_an_html_extract_without_mathml_keeps_its_text_control(tmp_path):
     text = "The sample of 125 patients had a CO 2 level of 1 250 units"
     lit = _html_literature(tmp_path, "<p>The sample of 1<b>25</b> patients had a CO<sub>2"
                                      "</sub> level of 1&#8239;250 units</p><p>short</p>")
-    manifest = build_manifest(lit, "foo", "essay", "00000000")
-    assert manifest["units"] == [{
-        "locus": "p1", "text": text,
-        "unit_sha256": sha256("thesampleof125patientshadaco2levelof1250units")}]
+    from extract_text import extract_source
+    assert extract_source(lit / "foo.html").split("\n")[0] == text
 
 
 def _pdf(line: str) -> bytes:
@@ -287,22 +194,17 @@ def _pdf(line: str) -> bytes:
     return bytes(out)
 
 
-def test_u1_a_pdf_manifest_carries_no_render_version_and_keeps_its_units_control(tmp_path):
+def test_u1_a_pdf_extract_keeps_its_line_control(tmp_path):
     pytest.importorskip("pypdf")
     line = "The trial enrolled every eligible patient at each site"
     lit = tmp_path / "literature"
     lit.mkdir()
     (lit / "foo.pdf").write_bytes(_pdf(line))
-    manifest = build_manifest(lit, "foo", "essay", "00000000")
-    assert "render_version" not in manifest
-    assert manifest["units"] == [{
-        "locus": "page1-p1", "text": line,
-        "unit_sha256": sha256("thetrialenrolledeveryeligiblepatientateachsite")}]
+    from extract_text import extract_source
+    assert extract_source(lit / "foo.pdf").strip() == line
 
 
-def test_u6_after_re_extraction_and_re_enumeration_the_combined_quote_binds_and_stamps_control(
-        tmp_path):
-    from enumerate_units import render as render_manifest
+def test_u6_after_re_extraction_the_combined_quote_stamps_control(tmp_path):
     from extract_text import extract_source
     lit = _html_literature(tmp_path, f"<p>{FACTOR.format(f'<math>{ACCENT}</math>')}</p>")
     source = lit / "foo.html"
@@ -314,13 +216,11 @@ def test_u6_after_re_extraction_and_re_enumeration_the_combined_quote_binds_and_
         f"{vq.sha256_file(source)}  foo.html\n"
         f"extract {hashlib.sha256(extract_bytes).hexdigest()}\n"
         f"{vq.EXTRACTOR_VERSION_KEY} {vq.EXTRACTOR_VERSION}\n", encoding="utf-8")
-    (lit / "units").mkdir()
-    (lit / "units" / "foo.units.json").write_text(
-        render_manifest(build_manifest(lit, "foo", "essay", "00000000")), encoding="utf-8")
     claims = lit / "verified_claims"
-    ledger = write_located(claims, "foo", [("p1", COMBINED)],
-                           frontmatter='---\nfile: "literature/foo.html"\n---\n\n')
-    assert cu.unit_problems(claims, lit / "units") == ([], [])
+    claims.mkdir()
+    ledger = claims / "foo.md"
+    ledger.write_text('---\nfile: "literature/foo.html"\n---\n\n## Claim 1: c1\n\n'
+                      f'> "{COMBINED}"\n\n**ID:** c1\n', encoding="utf-8")
     assert vq.main(ledger_dir=claims, extracted_dir=lit / "extracted", repo_root=tmp_path,
                    config_path=tmp_path / "absent.config", stamp=True, provenance="off") == 0
     assert vq.read_frontmatter(ledger)["verified_verdict"] == "pass"

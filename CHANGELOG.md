@@ -60,7 +60,6 @@
   accent's combining mark (`x` + U+0308); ASCII `^` and `~` become U+0302 and U+0303. A base of
   two graphemes (`<mi>xy</mi>` reads `xy^`), any other over-script (`x→`), the same markup outside
   `<math>`, and every other MathML layout render as before.
-- `tools/check_units.py` reads an HTML unit in HTML mode and a PDF unit in PDF mode.
 - The rules and their limits are in `docs/integrity_framework.md`, "How the quote check matches".
 
 ### Changed: `ledger repro` selection agreement
@@ -109,17 +108,13 @@
 
 ### Migration
 
-- `VERIFIER_VERSION` 5, `EXTRACTOR_VERSION` 3 and `RENDER_VERSION` 3. Every stamp, extract and
-  HTML unit manifest made before is refused until it is made again, in this order:
+- `VERIFIER_VERSION` 5 and `EXTRACTOR_VERSION` 3. Every stamp and extract made before is refused
+  until it is made again, in this order:
   1. re-extract (`python3 literature/extract_text.py`);
-  2. re-enumerate each HTML unit manifest
-     (`python3 tools/enumerate_units.py --key <key> --source-type <type>`);
-  3. re-stamp (`python3 literature/verify_quotes.py --stamp`).
-- Re-stamping before re-extraction is refused. An HTML manifest keeps its loci, unit texts and
-  unit hashes where no MathML over-accent converts; a converted unit carries its new text. PDF
-  manifests do not change. A ledger whose quote dropped an accent or another newly compared
-  character fails when re-stamped, unless the difference falls under one of the exceptions under
-  "Changed: the quote check" (`O(e)` against `O(é)` re-stamps at `PASS~`).
+  2. re-stamp (`python3 literature/verify_quotes.py --stamp`).
+- Re-stamping before re-extraction is refused. A ledger whose quote dropped an accent or another
+  newly compared character fails when re-stamped, unless the difference falls under one of the
+  exceptions under "Changed: the quote check" (`O(e)` against `O(é)` re-stamps at `PASS~`).
 - With an unreadable `REGISTER.tsv` a ledger without `file:` is checked against its extract
   only, with a warning naming the register, and stamping it is refused for that reason.
 
@@ -164,6 +159,55 @@
   and the quote check then refuses a quote that copies the printed form. Quote such a number as
   the extract reads it, or leave it out with an ellipsis; see `docs/integrity_framework.md`,
   "Numbers a PDF's text layer flattens".
+
+## 0.4.0 (unreleased)
+
+### Removed: three opt-in checks (run-record signing, unit manifests, claim coverage)
+
+- `ledger sign` and `tools/sign_records.py` are removed; they remain at tag `v0.3.0`.
+- `ledger attestation`, `ledger inspect attestation` and `tools/check_attestation.py` are removed; they remain at tag `v0.3.0`.
+- `ledger units`, `ledger inspect units` and `tools/check_units.py` are removed; they remain at tag `v0.3.0`.
+- `tools/enumerate_units.py` is removed; it remains at tag `v0.3.0`.
+- `ledger coverage`, `ledger inspect coverage` and `tools/check_coverage.py` are removed; they remain at tag `v0.3.0`.
+- Their tests, `tests/test_check_attestation.py`, `tests/test_check_units.py`, `tests/test_enumerate_units.py` and `tests/test_check_coverage.py`, are removed; they remain at tag `v0.3.0`.
+- The commit hook runs 10 gates instead of 13, CI runs 9 instead of 12, and `ledger demo` has 14 steps instead of 17.
+- `literature/verify_quotes.py --stamp` and `ledger repro` are unchanged; `**Locus:**` lines are still read.
+
+A project that signed its run-records keeps the signature files and its signer list, and nothing
+here reads them.
+To keep checking them, take a checkout of tag `v0.3.0` and run its checker from your project's root,
+naming your project in all three options (without them it checks the checkout itself and passes):
+
+```
+python3 <checkout>/tools/check_attestation.py --repo-root . --config signing.config.md \
+    --runs-dir literature/verified_claims/_runs
+```
+
+The old tool reads `attestation` from the config it is given, so it must be `required` there.
+`signing.config.md` is a copy of your `ledger.config.md` kept for this check, because this kit
+blocks that setting in `ledger.config.md`.
+
+### A retired setting switched on now blocks
+
+`attestation`, `units_layer` and `graph_coverage` set to `warn` or `required` (in any case, a `#`
+comment aside) block `ledger doctor`, `ledger check`, `ledger demo` and the commit hook, naming the
+key. Any other value, or no line at all, says nothing, and so does `attestation_signers`, a path.
+Set the key to `off`, or stay on the kit at tag `v0.3.0`.
+
+### Upgrading a project that copied an earlier kit
+
+Copying the new kit over a project leaves the old files in place. Move these aside (the kit does
+not delete them); `tests/test_no_retired_files.py` fails and lists any still present:
+
+- `tools/check_attestation.py`
+- `tools/sign_records.py`
+- `tools/check_units.py`
+- `tools/enumerate_units.py`
+- `tools/check_coverage.py`
+- `tests/test_check_attestation.py`
+- `tests/test_check_units.py`
+- `tests/test_enumerate_units.py`
+- `tests/test_check_coverage.py`
 
 ## 0.3.0
 

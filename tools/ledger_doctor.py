@@ -40,7 +40,6 @@ from check_citations import (claim_header_issues, entry_parts, entry_problems, g
 from check_manifest import provenance_mode, read_frontmatter
 from check_structure import structure_mode
 from check_assessment import assessment_mode
-from check_attestation import DEFAULT_SIGNERS
 from verify_quotes import duplicate_document_problems, ledger_name_problems, ledger_paths
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -190,7 +189,7 @@ def _is_local_only(rel: str) -> bool:
     return parts[:2] == ["literature", "extracted"] or rel in CORPUS_FILES + DERIVED_FILES
 
 
-EVIDENCE_TREES = ("content", "literature/verified_claims", "literature/units", ".ledger")
+EVIDENCE_TREES = ("content", "literature/verified_claims")
 
 
 def _link_problems(root: Path, rels: list[str]) -> list[str]:
@@ -221,19 +220,15 @@ def _link_problems(root: Path, rels: list[str]) -> list[str]:
 
 def ignored_input_problems(config: dict[str, str], repo_root: Path) -> list[str]:
     """Every file git ignores where a gate reads evidence or policy (the knowledge base,
-    the ledgers and manifests, the config, the skin, the signer list wherever the config
-    puts it, every gated entry), every link there, and every policy file outside the
-    project. A gate would pass on such a file while the commit does not carry it, so
+    the ledgers, the config, the skin wherever the config puts it, every gated entry),
+    every link there, and every policy file outside the project. A gate would pass on such a file while the commit does not carry it, so
     pre-commit blocks on any. Git is asked for literal paths, so no configured name is
     read as pathspec syntax."""
     root = repo_root.resolve()
     skin = (config.get("skin_rules_file", "").split("#", 1)[0].strip()
             or "content/_ledger/skin_rules.md")
-    signers = config.get("attestation_signers", "").split("#", 1)[0].strip()
-    if not signers or signers.startswith("<"):
-        signers = DEFAULT_SIGNERS
     problems, policy_rel = [], set()
-    for spelt in ("ledger.config.md", skin, signers):
+    for spelt in ("ledger.config.md", skin):
         parts = entry_parts(spelt)
         if parts is None:
             problems.append(f"{spelt!r} is read by the gates; write it as a plain path "
@@ -251,7 +246,7 @@ def ignored_input_problems(config: dict[str, str], repo_root: Path) -> list[str]
     problems += _link_problems(root, list(dict.fromkeys(
         [*EVIDENCE_TREES, *sorted(policy_rel), *entries])))
     spec = [f":(literal,icase){p}"
-            for p in dict.fromkeys(["content", "literature", ".ledger", *policy_rel, *entries])]
+            for p in dict.fromkeys(["content", "literature", *policy_rel, *entries])]
     try:
         listed = subprocess.run(
             ["git", "-C", str(root), "ls-files", "-z", "--others", "--ignored",
@@ -374,6 +369,27 @@ def retired_key_notices(config: dict[str, str]) -> list[str]:
             for key, why in RETIRED_KEYS.items() if config.get(key, "").strip()]
 
 
+# Settings that switch on a check this kit does not run -> the check. A project may rely on
+# one, so switched on it blocks rather than passing in silence.
+RETIRED_CHECKS = {
+    "attestation": "run-record signature verification",
+    "units_layer": "unit-manifest checking",
+    "graph_coverage": "claim-coverage checking",
+}
+
+
+def retired_check_problems(config: dict[str, str]) -> list[str]:
+    """One blocking problem per retired check the config switches on. Only 'warn' and
+    'required' switch one on; every other value reads as off."""
+    problems = []
+    for key, check in RETIRED_CHECKS.items():
+        value = config.get(key, "").split("#", 1)[0].strip()
+        if value.lower() in ("warn", "required"):
+            problems.append(f"{key}: {value} asks for {check}, which this kit no longer "
+                            "runs; set it to off, or stay on the kit at tag v0.3.0")
+    return problems
+
+
 def semantic_blocking(config: dict[str, str], repo_root: Path) -> list[str]:
     """Semantic staleness that BLOCKS — only under semantic_health: required. The single
     statement of that rule, so a caller cannot read it differently from main()."""
@@ -389,13 +405,13 @@ def blocking_problems(config: dict[str, str], repo_root: Path) -> list[str]:
     A configured project is strict by definition, so a lax posture bundle fails here
     exactly as it fails at every gate. A caller that read only diagnose() would accept a
     project the real doctor rejects; main() renders this rather than restating it."""
-    duplicates = duplicate_ledger_problems(repo_root)
+    always = retired_check_problems(config) + duplicate_ledger_problems(repo_root)
     state, problems = diagnose(config, repo_root)
     if state == "broken":
-        return duplicates + problems
+        return always + problems
     if state != "configured":
-        return duplicates
-    return duplicates + semantic_blocking(config, repo_root) + [
+        return always
+    return always + semantic_blocking(config, repo_root) + [
         f"{key} is '{current}', set '{wanted}' so {why}"
         for key, current, wanted, why in strict_posture_gaps(config)]
 
@@ -461,6 +477,10 @@ def main() -> int:
     state, problems = diagnose(config, repo_root)
     for notice in retired_key_notices(config):
         log_warning(notice)
+    if unrun := retired_check_problems(config):
+        for problem in unrun:
+            log_error(problem)
+        return 1
 
     if misnamed := misnamed_ledger_problems(repo_root):
         log_warning("files in verified_claims/ that break the naming convention, so no "

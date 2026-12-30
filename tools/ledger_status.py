@@ -19,11 +19,8 @@ from check_structure import parse_inquiry_qids, structure_mode
 from check_assessment import (ASSESSED_EDGE_TYPES, assessment_mode,
                               edge_assessment_mode, edge_assessment_problems,
                               load_records, valid_edge_coverage, valid_link_targets)
-from check_coverage import coverage_mode
-from check_attestation import attestation_mode
 from check_selection import selection_mode, parse_register
 from check_source_flow import parse_flow, source_flow_mode
-from check_units import units_mode
 from check_synthesis import synthesis_mode
 from ledger_doctor import (diagnose, semantic_max_age, semantic_mode,
                            semantic_staleness_problems, strict_mode)
@@ -65,7 +62,6 @@ def build_report(repo_root: Path) -> list[str]:
 
     ledgers, stamped = _count_ledgers(claims_dir)
     run_records = len(list(runs_dir.glob("*.run.json"))) if runs_dir.is_dir() else 0
-    signed = len(list(runs_dir.glob("*.run.json.sig"))) if runs_dir.is_dir() else 0
     edges = sum(1 for _ in cg.iter_edges(claims_dir))
     records = [r for _s, r, _e in load_records(assess_dir / "_records") if r]
     records_by_id = {str(r.get("id", "")).lower(): r for r in records}
@@ -93,11 +89,10 @@ def build_report(repo_root: Path) -> list[str]:
     readers = {
         "numeric_citations": numeric_mode,
         "provenance": provenance_mode, "structure_layer": structure_mode,
-        "assessment_layer": assessment_mode, "graph_coverage": coverage_mode,
+        "assessment_layer": assessment_mode,
         "edge_assessments": edge_assessment_mode, "selection_audit": selection_mode,
-        "source_flow": source_flow_mode, "units_layer": units_mode,
+        "source_flow": source_flow_mode,
         "synthesis_claims": synthesis_mode, "semantic_health": semantic_mode,
-        "attestation": attestation_mode,
     }
     postures = [(key, readers[key](config), POSTURE_BLOCK[key])
                 for key, _label, _bv in POSTURES]
@@ -115,7 +110,7 @@ def build_report(repo_root: Path) -> list[str]:
         out.append(f"    {key.ljust(width)} : {value}  [{_blocking(value, block_value)}]")
     out.append("  corpus / graph:")
     out.append(f"    ledgers            : {ledgers} ({stamped} stamped)")
-    out.append(f"    run-records        : {run_records} ({signed} signed)")
+    out.append(f"    run-records        : {run_records}")
     out.append(f"    claim-graph edges  : {edges}")
     out.append(f"    supports/rebuts    : {assessed_edge_count} "
                f"({unassessed_edge_count} lacking assessment record)")

@@ -75,7 +75,7 @@ both of them write.
    `python3 ledger_cli.py doctor` should now report `configured`.
 
 `python3 ledger_cli.py profiles` prints copy-paste posture blocks
-(`pristine`/`strict-local`/`release`) so you needn't set the 12 flags by hand.
+(`pristine`/`strict-local`/`release`) so you needn't set the 9 flags by hand.
 
 ## 2. Extend the interchange taxonomy
 

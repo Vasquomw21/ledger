@@ -123,42 +123,21 @@ structured source (`adjudication`, `journal-paper`) converges tightly; a low-str
 converges less. Determinism is a function of source structure, and the method declares the residual
 where structure runs out.
 
-## Coordinate addressing (determinism enforced, not just measured)
+## Coordinate addressing (measured, not enforced)
 
 Free-form slug derivation leaves the *address* a reader choice, so two runs that select the same unit still disagree on its name (and on which exact
-span to quote). The fix makes the address **mechanical** by giving each source a committed
-**coordinate system**.
+span to quote). A claim may instead take its address from the source's structure.
 
-- **Enumerate** (`tools/enumerate_units.py`): parse the **raw** source and emit a committed manifest
-  `literature/units/<key>.units.json` — every structural unit with an **absolute locus** (e.g. `p3`,
-  `page2-p1`), its verbatim text, and a content hash, sealed by `manifest_sha256` and bound to the
-  source `source_sha256`. The enumerator is pure: same bytes → byte-identical manifest (`--check`
-  self-tests this). It emits the candidate *universe* only; it never applies keep/drop.
-- **Address by locus**: a claim carries `**Locus:** <locus>` and its `**ID:**` *is* that locus. The
-  slug is no longer chosen — collapsing the slug-naming layer to zero.
-- **Bound span**: the whole quote must be found, contiguously, *within* the addressed unit, under
-  the quote check's matching rules, numbers included (`verify_quotes.quote_in_text`). An ellipsis
-  in the quote is not read as a gap: such a quote binds only where the unit holds its parts with
-  no intervening normalised characters (spacing and punctuation the check ignores may intervene).
-  `tools/check_units.py`
-  (posture `units_layer: off|warn|required`, default off) attests this **offline** against the
-  committed manifest (the raw source is git-ignored, so the manifest carries the unit text). Span
-  choice is thus decoupled from identity: a different pithy quote of the same unit is the same claim.
-  An HTML manifest records the `render_version` of the layout its unit text was made with; a
-  manifest whose version is not the kit's is reported, and no quote is checked against it, until
-  it is enumerated again.
+- **Address by locus**: a claim carries `**Locus:** <locus>` (e.g. `p3`, `page2-p1`) and its
+  `**ID:**` *is* that locus, so the slug is not chosen.
 - **Measure what's left**: `repro.py` reports `locus_agreement` (Jaccard over `key:locus`). With the
-  address mechanical, this isolates the **one** irreducible judgement — Anchor-B keep/drop — from
-  naming noise. `run_loci` reads loci from claim blocks only, so a `**Locus:**` line in a ledger's
-  header prose is not counted as an address.
+  address taken from the source, this separates the Anchor-B keep/drop judgement from naming noise.
+  `run_loci` reads loci from claim blocks only, so a `**Locus:**` line in a ledger's header prose is
+  not counted as an address.
 
-**Limits.** The coordinate system mechanises the *address* and *span*; **unit boundary** is
-mechanical only where the source is structurally parseable. Clean HTML enumerates fully; a
-collapsed-space PDF degrades to coarse `page-p` loci and sets `fully_enumerable: false`, which
-downgrades any `required` finding to a warning — the gate never blocks on structure it cannot read. A
-quote that legitimately **spans** two units is left off the grid (no `**Locus:**`) rather than
-mis-addressed. The manifest is a committed write-time attestation: CI attests it, it does not re-parse
-raw bytes — the same local-vs-CI boundary as the provenance stamp.
+**Limits.** The locus is written by the person or agent lifting the claim; no tool emits it or checks
+that the quote lies within the unit it names. A quote that **spans** two units is left without a
+`**Locus:**` rather than mis-addressed.
 
 ## What this does NOT change
 
