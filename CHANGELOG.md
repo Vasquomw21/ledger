@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Fixed: the source register (`literature/build_register.py`)
+
+- A PDF that opens but whose metadata or page tree cannot be read, such as a cut-off download or
+  an encrypted file, no longer stops the script. The file keeps the status it would otherwise
+  have, and its row carries a `pdf_metadata_read_error` or `pdf_page_read_error` note beside the
+  existing `pdf_read_error`. No status says that a file cannot be read: read the notes.
+
 ### Changed: the download ladder (`literature/fetch_paper.sh`)
 
 - `--url ADDRESS` names a copy you have already found. It is tried first, under the same identity

@@ -270,9 +270,22 @@ def parse_pdf(rec: dict) -> None:
         rec["notes"].append(f"pdf_read_error: {e}")
         return
 
-    meta = reader.metadata or {}
-    title = str(meta.get("/Title") or "").strip()
-    author = str(meta.get("/Author") or "").strip()
+    # pypdf opens lazily: a damaged or encrypted file can open and then raise
+    # at its metadata or its page tree. Each is read under its own guard so
+    # that the part that can be read is still used.
+    try:
+        meta = reader.metadata or {}
+        title = str(meta.get("/Title") or "").strip()
+        author = str(meta.get("/Author") or "").strip()
+    except Exception as e:
+        meta, title, author = {}, "", ""
+        rec["notes"].append(f"pdf_metadata_read_error: {e}")
+    try:
+        pages = list(reader.pages[:3])
+    except Exception as e:
+        pages = []
+        rec["parse_failed"] = True
+        rec["notes"].append(f"pdf_page_read_error: {e}")
 
     if title and len(title) > 4 and "PII:" not in title:
         rec["meta_title"] = title
@@ -289,7 +302,7 @@ def parse_pdf(rec: dict) -> None:
 
     # DOI + year from first 3 pages of text
     text = ""
-    for pg in reader.pages[:3]:
+    for pg in pages:
         try:
             text += (pg.extract_text() or "")[:4000]
         except Exception:
@@ -305,7 +318,10 @@ def parse_pdf(rec: dict) -> None:
 
     # CreationDate as fallback year
     if not rec["meta_year"]:
-        cd = str(meta.get("/CreationDate") or "")
+        try:
+            cd = str(meta.get("/CreationDate") or "")
+        except Exception:
+            cd = ""
         ym = YEAR_PATTERN.search(cd)
         if ym:
             rec["meta_year"] = ym.group(0)
