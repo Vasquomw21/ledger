@@ -10,4 +10,11 @@ RETIRED_FILES = (
     "tests/test_check_units.py",
     "tests/test_enumerate_units.py",
     "tests/test_check_coverage.py",
+    "tools/config_edit.py",
+    "tools/init_plan.py",
+    "tools/init_apply.py",
+    "tests/test_config_edit.py",
+    "tests/test_init_plan.py",
+    "tests/test_init_apply.py",
+    "tests/test_ledger_init.py",
 )

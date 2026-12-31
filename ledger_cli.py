@@ -74,44 +74,6 @@ INSPECT_BLURB = {
     "wiki": "dead wikilinks, orphans, uncatalogued notes",
 }
 
-# The ledger.config.md lines each named profile implies. Printed for the user to copy;
-# `config set profile` writes the postures only, never project_state.
-PROFILES = {
-    "pristine": {  # the untouched starter kit — lax by design, nothing to prove yet
-        "project_state": "pristine",
-        "numeric_citations": "warn", "provenance": "warn",
-        "structure_layer": "optional", "assessment_layer": "optional",
-        "edge_assessments": "off",
-        "selection_audit": "off", "source_flow": "off",
-        "synthesis_claims": "off", "semantic_health": "warn"},
-    "strict-local": {  # configured ⟹ strict: all four strict postures bite locally
-        "project_state": "configured",
-        "numeric_citations": "block", "provenance": "required",
-        "structure_layer": "required", "assessment_layer": "required",
-        "edge_assessments": "warn",
-        "selection_audit": "warn", "source_flow": "warn",
-        "synthesis_claims": "warn", "semantic_health": "warn"},
-    "release": {  # everything on — a project shared with others
-        "project_state": "configured",
-        "numeric_citations": "block", "provenance": "required",
-        "structure_layer": "required", "assessment_layer": "required",
-        "edge_assessments": "required",
-        "selection_audit": "required", "source_flow": "required",
-        "synthesis_claims": "required", "semantic_health": "required"},
-}
-
-# One-line gloss per profile so the bare `ledger profiles` listing is self-explanatory —
-# a project's strictness reads as one named mode, not a wall of individual flags.
-PROFILE_BLURB = {
-    "pristine": "the untouched starter kit — lax by design, nothing to prove yet",
-    "strict-local": "configured ⟹ strict: all four strict postures bite locally",
-    "release": "every gate required — a project shared with others",
-}
-
-def canonical_profile(name: str) -> str | None:
-    """The profile `name` refers to, or None if it names no profile."""
-    return name if name in PROFILES else None
-
 # Served from the kit's own copy against any target; every other command runs the
 # target's copy and is skipped if its (older) kernel lacks it. lint is here so the tour
 # reflects CURRENT wiki-health policy — a project's older, stricter copy would fail a
@@ -233,6 +195,12 @@ REMEDIATION = {
     "synthesis": "anchor the claim to a key:slug / [[link]] / `tool` ref, or hedge it.",
     "lint": "fix the dead wikilink / orphan / uncatalogued note (see `ledger inspect wiki`).",
 }
+
+# The ledger.config.md lines that declare a project strict.
+STRICT_LINES = (
+    "numeric_citations: block", "provenance: required", "structure_layer: required",
+    "assessment_layer: required", "skin_state: confirmed", "project_state: configured",
+)
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 WARNING_LINE = re.compile(r"^\s*\[WARNING\](?:\s|$)")
@@ -513,8 +481,7 @@ def resolve_posture(config: dict, key: str) -> Posture:
     """The value a gate will act on, plus its origin: the config's value, or the kernel
     default when the key is absent, a placeholder, or not an accepted value.
 
-    Resolution is `explicit -> kernel default`, with no profile term: no authoritative
-    `profile:` field exists, so inferring one and resolving through it would be circular."""
+    Resolution is `explicit -> kernel default`."""
     raw = config.get(key, "").split("#", 1)[0].strip().lower()
     if raw in POSTURE_CHOICES[key]:
         return Posture(key, raw, True)
@@ -530,22 +497,6 @@ def effective_posture(config: dict, key: str) -> str:
 # TARGET project's kernel, which may be an older vendored copy. Drift-tested on keys and
 # order. project_state is excluded — it declares strictness, it is not a gate posture.
 POSTURE_KEYS = tuple(POSTURE_DEFAULTS)
-
-
-def profile_differences(config: dict, name: str) -> list[tuple[str, str, str]]:
-    """(key, this project's effective value, the profile's value) per differing posture."""
-    return [(key, effective_posture(config, key), PROFILES[name][key])
-            for key in POSTURE_KEYS
-            if effective_posture(config, key) != PROFILES[name][key]]
-
-
-def nearest_profiles(config: dict) -> tuple[list[str], int]:
-    """The profile(s) closest to this project's postures, and that distance — an
-    unweighted count of differing values. Ties return EVERY co-nearest profile:
-    equidistant means it resembles neither. Declaration order, so ties are deterministic."""
-    scored = [(len(profile_differences(config, name)), name) for name in PROFILES]
-    best = min(distance for distance, _ in scored)
-    return [name for distance, name in scored if distance == best], best
 
 
 DEMO_USAGE = """ledger demo [DIR]
@@ -856,7 +807,7 @@ def _next_action(reports: list, strict: bool) -> str:
         return REMEDIATION[report.step.command]
     if not strict:
         return ("nothing blocking. This project is lenient; to make the strict postures "
-                "bite, see `ledger profiles strict-local`.")
+                f"bite, set these in ledger.config.md: {', '.join(STRICT_LINES)}.")
     return "nothing blocking. Where the argument is load-bearing: `ledger inspect analysis`."
 
 
@@ -957,90 +908,17 @@ def _inspect(root: Path, args: list[str]) -> int:
     return _run(root, DISPATCH[command], _inspect_args(command, root, rest))
 
 
-def _profiles(args: list[str]) -> int:
-    if args and args[0] in HELP_FLAGS:
-        print("ledger profiles [NAME]\n\nPrint the named posture profiles for "
-              "ledger.config.md, or one profile's postures.\nCopy the block in yourself — "
-              "profiles are never auto-applied; a config edit is\nyours to make.\n")
-        args = []
-    if not args:
-        print("Named posture profiles (copy the block into ledger.config.md):\n")
-        width = max(len(n) for n in PROFILES)
-        for name in PROFILES:
-            print(f"  {name.ljust(width)}  — {PROFILE_BLURB[name]}")
-        print("\nRun `ledger profiles <name>` to print that profile's postures.")
-        return 0
-    name = canonical_profile(args[0])
-    if name is None:
-        print(f"[ledger] unknown profile '{args[0]}'. Known: {', '.join(PROFILES)}",
-              file=sys.stderr)
-        return 2
-    print(f"# profile: {name} — paste into ledger.config.md")
-    width = max(len(k) for k in PROFILES[name])
-    for key, value in PROFILES[name].items():
-        print(f"{(key + ':').ljust(width + 1)} {value}")
-    return 0
-
-
 CONFIG_USAGE = """ledger config effective [DIR]
 
 Report how this project's ledger.config.md is actually being read: its declared
-project_state, the value each gate posture resolves to and whether that
-came from the config or the kernel default, and which named profile the postures sit
-closest to.
+project_state, and the value each gate posture resolves to and whether that
+came from the config or the kernel default.
 
   DIR    the project to report on (default: the one containing the current directory)
 
-Read-only. It never edits ledger.config.md — `ledger profiles <name>` prints a block
-to paste in yourself.
+Read-only. It never edits ledger.config.md; docs/configuration.md lists every key.
 
 Exit code: 0 once reported; 2 if DIR is not a Ledger project."""
-
-CONFIG_DIFF_USAGE = """ledger config diff profile <name> [DIR]
-
-Show what adopting a named profile's postures would change in ledger.config.md, as a
-unified diff. Read-only: it writes nothing, and is the same preview `config set` shows.
-
-Exit code: 0 once reported (whether or not anything would change); 2 if DIR is not a
-Ledger project, the profile is unknown, or the config cannot be written to safely."""
-
-CONFIG_SET_USAGE = """ledger config set profile <name> [DIR] [--dry-run] [--yes]
-
-Adopt a named profile's gate postures in ledger.config.md: preview the diff, confirm,
-then one atomic write. Everything outside the changed values is preserved byte-for-byte,
-including comments, padding and a missing trailing newline. Re-running is a no-op.
-
-  --dry-run   print the preview and exit without writing
-  --yes       skip the confirmation prompt (required when not run from a terminal)
-
-`project_state` is NOT written. A profile block carries it for a human to paste once
-their config is genuinely finished; stamping `configured` onto a half-filled project
-makes ledger_doctor report `broken`, and a broken project's gates run LENIENT while its
-config claims strictness. Adopt the postures here, then declare project_state yourself
-and check the result with `ledger config effective`.
-
-The config is git-tracked: review an applied change with `git diff ledger.config.md`, and
-undo it by reverting the value changes or with `git restore -p ledger.config.md`. (A plain
-`git restore` would discard unrelated edits of your own in the same file.)
-
-The write is bound to the diff you were shown: if the file changes while you are deciding,
-the write is refused and you get a fresh preview instead.
-
-Exit code: 0 applied / nothing to do / declined; 2 if DIR is not a Ledger project, the
-profile is unknown, the config is unsafe to write, the file changed after the preview, or
-confirmation is impossible."""
-
-CONFIG_SUBCOMMANDS = ("effective", "diff", "set")
-CONFIG_TARGETS = ("profile",)
-
-
-def profile_updates(name: str) -> dict[str, str]:
-    """The postures a profile materialises. project_state is excluded: stamping
-    `configured` onto a half-filled project makes doctor report `broken`, whose gates run
-    LENIENT while the config claims strictness."""
-    profile = PROFILES[canonical_profile(name) or name]
-    return {key: value for key, value in profile.items() if key in POSTURE_KEYS}
-
 
 # Broken projects remain lenient even when project_state says configured.
 STATE_NOTE = {
@@ -1049,179 +927,6 @@ STATE_NOTE = {
     "configured": "a real subject; all four strict postures are required",
     "broken": "the declared and derived states disagree",
 }
-
-
-def _print_config_subcommands(stream) -> None:
-    print("Config subcommands:", file=stream)
-    print("  effective            — how ledger.config.md is actually being read",
-          file=stream)
-    print("  diff profile <name>  — what adopting a profile would change (read-only)",
-          file=stream)
-    print("  set profile <name>   — adopt a profile's postures (preview, then confirm)",
-          file=stream)
-
-
-@dataclass(frozen=True)
-class ProfileRequest:
-    """A parsed `config diff|set profile <name> [DIR] [--flags]`."""
-    name: str
-    root: Path
-    flags: set
-
-
-def _parse_profile_request(sub: str, args: list[str], root: Path,
-                           allowed: set) -> ProfileRequest | int:
-    """Shared parse for both profile verbs, or an exit code — so `diff` and `set` cannot
-    disagree about which project or profile they mean."""
-    positional = [a for a in args if not a.startswith("-")]
-    flags = {a for a in args if a.startswith("-")}
-    unknown = flags - allowed
-    if unknown:
-        print(f"[ledger] unknown option '{sorted(unknown)[0]}' for `config {sub}`.",
-              file=sys.stderr)
-        return 2
-    if not positional or positional[0] not in CONFIG_TARGETS:
-        print(f"[ledger] `config {sub}` needs a target: "
-              f"{' | '.join(CONFIG_TARGETS)} <name>.", file=sys.stderr)
-        return 2
-    if len(positional) < 2:
-        print(f"[ledger] `config {sub} profile` needs a profile name. "
-              f"Known: {', '.join(PROFILES)}", file=sys.stderr)
-        return 2
-    name = canonical_profile(positional[1])
-    if name is None:
-        print(f"[ledger] unknown profile '{positional[1]}'. Known: {', '.join(PROFILES)}",
-              file=sys.stderr)
-        return 2
-    if len(positional) > 3:
-        print(f"[ledger] unexpected argument '{positional[3]}'.", file=sys.stderr)
-        return 2
-    if len(positional) == 3:
-        root = Path(positional[2]).resolve()
-    if not _is_project(root):
-        return _not_a_project(root)
-    return ProfileRequest(name, root, flags)
-
-
-@dataclass(frozen=True)
-class Preview:
-    """A computed change, bound to the bytes it was computed from. `sha256` is what makes
-    the write land on the file the user actually saw."""
-    diff: str
-    changes: list
-    problems: list
-    sha256: str
-
-
-def _profile_preview(request: ProfileRequest) -> Preview:
-    """What adopting a profile would do — computed, never written."""
-    edit = _kit_import("config_edit")
-    text = (request.root / "ledger.config.md").read_text(encoding="utf-8")
-    sha = edit.digest(text)
-    updates = profile_updates(request.name)
-    found = edit.problems(text, updates)
-    if found:
-        return Preview("", [], found, sha)
-    return Preview(edit.diff(text, edit.render(text, updates)),
-                   edit.plan(text, updates), [], sha)
-
-
-def _print_profile_problems(problems: list[str]) -> None:
-    print("[ledger] this config cannot be written to safely:", file=sys.stderr)
-    for problem in problems:
-        print(_wrap(problem, indent="  "), file=sys.stderr)
-
-
-def _config_diff(root: Path, args: list[str]) -> int:
-    """What adopting a profile would change. Read-only — the preview `set` shows, without
-    the write."""
-    if args and args[0] in HELP_FLAGS:
-        print(CONFIG_DIFF_USAGE)
-        return 0
-    request = _parse_profile_request("diff", args, root, allowed=set())
-    if isinstance(request, int):
-        return request
-    preview = _profile_preview(request)
-    if preview.problems:
-        _print_profile_problems(preview.problems)
-        return 2
-    if not preview.changes:
-        print(f"Already at profile '{request.name}' — nothing to change.")
-        return 0
-    print(f"# adopting profile '{request.name}' would change "
-          f"{len(preview.changes)} posture(s):\n")
-    print(preview.diff, end="")
-    print("\nproject_state is not written by this command — see "
-          "`ledger config set profile --help`.")
-    print(f"Nothing was written. `ledger config set profile {request.name}` "
-          f"applies this.")
-    return 0
-
-
-def _confirm(prompt: str) -> bool:
-    """Interactive confirmation. A non-tty NEVER counts as consent: a piped or CI
-    invocation must pass --yes."""
-    if not sys.stdin.isatty():
-        return False
-    try:
-        return input(f"{prompt} [y/N] ").strip().lower() in ("y", "yes")
-    except (EOFError, KeyboardInterrupt):
-        print()
-        return False
-
-
-def _config_set(root: Path, args: list[str]) -> int:
-    """Adopt a profile's postures: preview, confirm, then one atomic write."""
-    if args and args[0] in HELP_FLAGS:
-        print(CONFIG_SET_USAGE)
-        return 0
-    request = _parse_profile_request("set", args, root,
-                                     allowed={"--dry-run", "--yes"})
-    if isinstance(request, int):
-        return request
-    preview = _profile_preview(request)
-    if preview.problems:
-        _print_profile_problems(preview.problems)
-        return 2
-    if not preview.changes:
-        print(f"Already at profile '{request.name}' — nothing to change.")
-        return 0
-
-    print(f"# adopting profile '{request.name}' — {len(preview.changes)} posture(s):\n")
-    print(preview.diff, end="")
-    added = [c.key for c in preview.changes if c.adds]
-    if added:
-        print(f"\n  {len(added)} key(s) absent from the file would be appended at the "
-              f"end: {', '.join(added)}")
-    print(f"\n  project_state is NOT written — it stays your declaration that the "
-          f"project is\n  genuinely finished. Adopting strict postures does not by "
-          f"itself make the gates\n  strict; run `ledger config effective` after.")
-
-    if "--dry-run" in request.flags:
-        print("\n--dry-run: nothing was written.")
-        return 0
-    if "--yes" not in request.flags and not _confirm("\nApply to ledger.config.md?"):
-        if not sys.stdin.isatty():
-            print("[ledger] not a terminal, so there is nobody to confirm to: "
-                  "re-run with --yes to apply.", file=sys.stderr)
-            return 2
-        print("Not applied.")
-        return 0
-
-    edit = _kit_import("config_edit")
-    # Bound to preview.sha256: a file edited during confirmation is refused, so the write
-    # cannot land on bytes the user never saw.
-    applied, problems = edit.apply(request.root / "ledger.config.md",
-                                   profile_updates(request.name), preview.sha256)
-    if problems:
-        _print_profile_problems(problems)
-        return 2
-    print(f"\nApplied {len(applied)} change(s) to {request.root / 'ledger.config.md'}.")
-    print("Review with `git diff ledger.config.md`. To undo, revert the value changes\n"
-          "shown above, or `git restore -p ledger.config.md` to pick them out — a plain\n"
-          "`git restore ledger.config.md` would also discard any unrelated edits of your "
-          "own.")
-    return 0
 
 
 def _config_effective(root: Path, args: list[str]) -> int:
@@ -1270,334 +975,28 @@ def _config_effective(root: Path, args: list[str]) -> int:
             f"; the other {defaulted} {verb} to the kernel default.")
     print(f"\n  {explicit} of {len(postures)} set explicitly{tail}")
 
-    names, distance = nearest_profiles(config)
-    if distance == 0:
-        print(f"\nMatches:        {names[0]} exactly.")
-    else:
-        label = " / ".join(names)
-        noun = "posture differs" if distance == 1 else "postures differ"
-        print(f"\nClosest:        {label} ({distance} {noun})")
-        for name in names:
-            print(f"\n  vs {name}:")
-            keys = [k for k, _, _ in profile_differences(config, name)]
-            kw = max(len(k) for k in keys)
-            for key, mine, theirs in profile_differences(config, name):
-                print(f"    {key.ljust(kw)}  this project: {mine.ljust(8)}"
-                      f"  {name}: {theirs}")
-
-    print("\nResemblance is descriptive. No `profile:` field exists, so nothing above is\n"
-          "resolved through a profile — each posture resolves `explicit -> kernel default`\n"
-          "on its own. project_state is excluded from the comparison: it declares\n"
-          "strictness rather than configuring a gate.")
     return 0
+
+
+def _no_setup_command(command: str) -> int:
+    """Refuse a setup command in one line: a project is set up by editing its config."""
+    print(f"[ledger] there is no `ledger {command}`; edit ledger.config.md by hand "
+          "(every key is in docs/configuration.md).", file=sys.stderr)
+    return 2
 
 
 def _config(root: Path, args: list[str]) -> int:
     if args and args[0] in HELP_FLAGS:
         print(CONFIG_USAGE)
-        print()
-        _print_config_subcommands(sys.stdout)
         return 0
-    if not args:
-        print("[ledger] `ledger config` needs a subcommand.", file=sys.stderr)
-        _print_config_subcommands(sys.stderr)
-        return 2
-    sub, rest = args[0], args[1:]
-    if sub not in CONFIG_SUBCOMMANDS:
-        print(f"[ledger] unknown config subcommand '{sub}'.", file=sys.stderr)
-        _print_config_subcommands(sys.stderr)
-        return 2
-    return {"effective": _config_effective, "diff": _config_diff,
-            "set": _config_set}[sub](root, rest)
-
-
-INIT_USAGE = """ledger init [DIR] [--set key=value] [--rule TEXT] [--reconfigure]
-                 [--dry-run] [--yes]
-
-Configure this starter-kit clone for a subject: fill the per-subject fields in
-ledger.config.md and, if you give any rules, write them into the subject skin. It
-previews everything first, then asks; each file is replaced in one atomic write.
-
-  --set key=value   answer a field without being asked (repeatable)
-  --rule TEXT       one writing rule specific to this subject (repeatable)
-  --reconfigure     re-answer a config that is already filled
-  --dry-run         print the preview and exit without writing
-  --yes             skip the confirmation prompt (required when not run from a terminal)
-
-Anything left unanswered is asked for, when there is a terminal to ask at; otherwise
-give it with --set. The fields are listed below.
-
-init REPLACES the kit's own scaffold and creates nothing. A missing ledger.config.md,
-skin, or declared directory is a refusal, not something init makes for you: a file it
-created could not be removed again if a later step failed, and this kit never deletes.
-
-`project_state` is never written — that stays your declaration that the project is
-finished. When init drafts the skin it records `skin_state: draft`, so a project whose
-rules you have not yet stood behind reads as 'drafted' and its gates stay lenient. The
-skin is never rewritten once it holds rules: --reconfigure re-answers the config only.
-
-Exit code: 0 applied / nothing to do / declined; 2 if DIR is not a Ledger project, an
-answer is unusable, the project cannot be written to safely, or there is nobody to
-confirm to."""
-
-INIT_FLAGS = ("--reconfigure", "--dry-run", "--yes")
-INIT_VALUE_FLAGS = ("--set", "--rule")
-
-# The two fields init deliberately leaves to their author, and the profile that arms the
-# gates. Named here so the handoff below and the tests that follow it read the same values.
-STRICT_PROFILE = "strict-local"
-CONFIRMED = {"skin_state": "confirmed", "project_state": "configured"}
-
-# Every step from a written config to a project whose gates bite. The posture step is not
-# optional bookkeeping: configured ⟹ strict, so declaring the project finished without
-# adopting the postures leaves one ledger_doctor rejects.
-HANDOFF = (
-    "Sharpen the skin into rules you stand behind.",
-    f"Arm the gates: `ledger config set profile {STRICT_PROFILE}`.",
-    "Declare it finished: set "
-    + ", ".join(f"{key}: {value}" for key, value in CONFIRMED.items())
-    + " in ledger.config.md.",
-    "Confirm it all agrees: `ledger doctor`.",
-    "See which gates hold: `ledger check`.",
-)
-
-
-@dataclass(frozen=True)
-class InitRequest:
-    """A parsed `init [DIR] [--set ...] [--rule ...] [--flags]`."""
-    root: Path
-    answers: dict
-    rules: list
-    flags: set
-
-
-def _parse_init(args: list[str], root: Path):
-    """The request, or an exit code. --set/--rule take a value, so their arguments are
-    consumed here rather than read as a DIR."""
-    answers: dict = {}
-    rules: list = []
-    flags: set = set()
-    positional: list = []
-
-    index = 0
-    while index < len(args):
-        arg = args[index]
-        if arg in INIT_VALUE_FLAGS:
-            if index + 1 >= len(args):
-                print(f"[ledger] {arg} needs a value.", file=sys.stderr)
-                return 2
-            value = args[index + 1]
-            index += 2
-            if arg == "--rule":
-                rules.append(value)
-                continue
-            key, sep, answer = value.partition("=")
-            if not sep or not key.strip():
-                print(f"[ledger] --set wants key=value, got '{value}'.", file=sys.stderr)
-                return 2
-            answers[key.strip()] = answer.strip()
-            continue
-        if arg.startswith("-"):
-            if arg not in INIT_FLAGS:
-                print(f"[ledger] unknown option '{arg}' for `init`.", file=sys.stderr)
-                return 2
-            flags.add(arg)
-            index += 1
-            continue
-        positional.append(arg)
-        index += 1
-
-    if len(positional) > 1:
-        print(f"[ledger] unexpected argument '{positional[1]}'.", file=sys.stderr)
-        return 2
-    if positional:
-        root = Path(positional[0]).resolve()
-    if not _is_project(root):
-        return _not_a_project(root)
-    return InitRequest(root, answers, rules, flags)
-
-
-def _ask(prompt: str) -> str | None:
-    """One typed answer, or None if there is nobody to ask or they gave up. An empty
-    string is an answer — the caller decides what it means; None never is."""
-    if not sys.stdin.isatty():
-        return None
-    try:
-        return input(f"{prompt}\n> ").strip()
-    except (EOFError, KeyboardInterrupt):
-        print()
-        return None
-
-
-def _cancelled() -> int:
-    print("[ledger] cancelled — nothing was written.", file=sys.stderr)
-    return 2
-
-
-def _project_state(root: Path) -> str:
-    """The state the project now reads as, per the kernel that decides it."""
-    return _kit_import("ledger_doctor").diagnose(_parse_config(root), root)[0]
-
-
-def _gather_answers(request: InitRequest, init_plan):
-    """Every field's answer, asked for if not given. Missing required fields are reported
-    together rather than one refusal at a time."""
-    answers = dict(request.answers)
-    known = {field.key for field in init_plan.FIELDS}
-    unknown = sorted(set(answers) - known)
-    if unknown:
-        # Reported here rather than left to build(): a mistyped key would otherwise be
-        # dropped, and the run would only ask for the field it thought was missing.
-        print(f"[ledger] '{unknown[0]}' is not a field init sets. Fields: "
-              f"{', '.join(field.key for field in init_plan.FIELDS)}.", file=sys.stderr)
-        return 2
-    unanswered = [field for field in init_plan.FIELDS if field.key not in answers]
-
-    if not sys.stdin.isatty():
-        needed = [field.key for field in unanswered if field.required]
-        if needed:
-            print(f"[ledger] not a terminal, so there is nobody to ask. Give these with "
-                  f"--set key=value: {', '.join(needed)}.", file=sys.stderr)
-            return 2
-        return answers
-
-    for field in unanswered:
-        suffix = "" if field.required else "  (optional — Enter to skip)"
-        answer = _ask(f"{field.prompt}{suffix}")
-        if answer is None:
-            return _cancelled()
-        if answer:
-            answers[field.key] = answer
-    return answers
-
-
-def _gather_rules(request: InitRequest, init_plan, skin_text: str | None):
-    """The subject's rules. Asked for once, because a skin of filler is worse than a skin
-    that admits it is empty — declining leaves `skin_state: draft` and an honest project
-    rather than a configured-looking one."""
-    if request.rules:
-        return list(request.rules)
-    if not sys.stdin.isatty():
-        return []
-    if not init_plan.skin_text_is_empty(skin_text or ""):
-        return []
-
-    print(_wrap("The skin holds the writing rules specific to THIS subject — the ones "
-                "the shared writing skill cannot know. Give any you would stand behind, "
-                "one per line. Enter on its own stops.", indent=""))
-    rules: list = []
-    while True:
-        rule = _ask(f"Rule {len(rules) + 1}")
-        if rule is None:
-            # Enter finishes the list; Ctrl-C abandons the command. Reading both as
-            # "no more rules" would apply the plan on the way out of a run someone
-            # stopped — and with --yes there is no confirmation left to catch it.
-            return _cancelled()
-        if not rule:
-            return rules
-        rules.append(rule)
-
-
-def _print_init_problems(problems: list[str]) -> None:
-    print("[ledger] init did not run:", file=sys.stderr)
-    for problem in problems:
-        print(_wrap(problem, indent="  ") if problem else "", file=sys.stderr)
-
-
-def _print_init_preview(plan) -> None:
-    if plan.config_diff:
-        print(f"# ledger.config.md — {len(plan.changes)} field(s):\n")
-        print(plan.config_diff, end="")
-    if plan.skin_diff:
-        print(f"\n# {plan.skin_file}:\n")
-        print(plan.skin_diff, end="")
-    if plan.notes:
-        print()
-        for note in plan.notes:
-            print(_wrap(note, indent="  "))
-    print(_wrap("project_state is NOT written — it stays your declaration that the "
-                "project is finished. Check the result with `ledger config effective`.",
-                indent="  "))
-
-
-def _init(root: Path, args: list[str]) -> int:
-    """Configure this clone for a subject: preview, confirm, then one atomic write per
-    file."""
-    if args and args[0] in HELP_FLAGS:
-        print(INIT_USAGE)
-        # Listed from FIELDS rather than spelled out above, so the help cannot name a
-        # field init does not set.
-        print("\nFields:")
-        for field in _kit_import("init_plan").FIELDS:
-            optional = "" if field.required else "  (optional)"
-            print(f"  {field.key:18} {field.prompt}{optional}")
-        return 0
-    request = _parse_init(args, root)
-    if isinstance(request, int):
-        return request
-
-    init_plan = _kit_import("init_plan")
-    init_apply = _kit_import("init_apply")
-
-    config_text = (request.root / "ledger.config.md").read_text(encoding="utf-8")
-    skin_path = request.root / init_plan.declared_skin_file(config_text)
-    skin_text = skin_path.read_text(encoding="utf-8") if skin_path.is_file() else None
-
-    answers = _gather_answers(request, init_plan)
-    if isinstance(answers, int):
-        return answers
-    rules = _gather_rules(request, init_plan, skin_text)
-    if isinstance(rules, int):
-        return rules
-
-    # Built from the bytes read BEFORE the prompts: whatever the answering took, the plan
-    # is bound to what it was computed from, and apply_plan refuses a file that moved.
-    plan = init_plan.build(config_text, skin_text, answers, rules,
-                           reconfigure="--reconfigure" in request.flags)
-    if not plan.ok:
-        _print_init_problems(plan.problems + plan.blockers)
-        return 2
-    if not plan.changes and plan.skin_text is None:
-        print("Already configured as answered — nothing to change.")
-        return 0
-
-    _print_init_preview(plan)
-    if "--dry-run" in request.flags:
-        print("\n--dry-run: nothing was written.")
-        return 0
-    if "--yes" not in request.flags and not _confirm("\nApply?"):
-        if not sys.stdin.isatty():
-            print("[ledger] not a terminal, so there is nobody to confirm to: re-run "
-                  "with --yes to apply.", file=sys.stderr)
-            return 2
-        print("Not applied.")
-        return 0
-
-    applied, problems = init_apply.apply_plan(request.root, plan)
-    if not applied:
-        _print_init_problems(problems)
-        return 2
-
-    # Derived, never assumed: --reconfigure leaves a confirmed skin alone, so init lands
-    # 'configured' there and 'drafted' on a first run. Naming the wrong one would erase
-    # the distinction the state field exists to carry.
-    state = _project_state(request.root)
-    print(f"\nInitialised {request.root} — project state: {state}.")
-    print(_wrap("Review with `git diff`.", indent="  "))
-    if state == "configured":
-        return 0
-    print(_wrap("The gates stay lenient until you finish:", indent="  "))
-    for number, step in enumerate(HANDOFF, start=1):
-        # Hanging indent: at a flush one, a wrapped step's tail reads as its own step.
-        print(textwrap.fill(f"{number}. {step}", width=88,
-                            initial_indent="  ", subsequent_indent="     "))
-    return 0
+    if args and args[0] == "effective":
+        return _config_effective(root, args[1:])
+    return _no_setup_command(" ".join(["config", *args[:1]]))
 
 
 USAGE = """ledger — keep every cited claim tied to a verified quote
 
 Everyday work
-  ledger init [DIR]         configure this clone for a subject (preview, then confirm)
   ledger check [DIR]        run every applicable gate; what holds, what to fix next
   ledger status             operator dashboard (state, postures, counts)
 
@@ -1613,11 +1012,6 @@ Advanced inspection
 
 Configure a project
   ledger config effective   how ledger.config.md is actually being read
-  ledger config diff profile <name>
-                            what adopting a profile would change (read-only)
-  ledger config set profile <name>
-                            adopt a profile's postures (preview, then confirm)
-  ledger profiles [NAME]    named posture profiles for ledger.config.md
   ledger doctor             project health / strict-mode check
 
 Protocol development
@@ -1637,11 +1031,9 @@ def main(argv: list[str] | None = None) -> int:
         print(USAGE)
         return 0
     cmd, rest = argv[0], argv[1:]
-    if cmd == "profiles":
-        return _profiles(rest)
+    if cmd in ("init", "profiles"):
+        return _no_setup_command(cmd)
     root = _project_root()
-    if cmd == "init":
-        return _init(root, rest)
     if cmd == "check":
         return _check(root, rest)
     if cmd == "config":

@@ -3,7 +3,6 @@
 import re
 from pathlib import Path
 
-import init_plan as ip
 import ledger_doctor as ld
 from check_citations import parse_config
 from postures import POSTURE_KEYS
@@ -11,7 +10,8 @@ from postures import POSTURE_KEYS
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONFIG = REPO_ROOT / "ledger.config.md"
 SKIN = REPO_ROOT / "content" / "_ledger" / "skin_rules.md"
-RULES = ["basin before nation: a national average hides the basin where the shortage bites"]
+EXAMPLE = REPO_ROOT / "tests" / "fixtures" / "walkthrough"
+STATED = re.compile(r"(?m)^(\w+):")
 
 
 def test_config_template_declares_every_posture():
@@ -25,24 +25,23 @@ def test_config_template_starts_pristine():
     assert re.search(r"(?m)^project_state:\s*pristine\b", text)
 
 
-def test_source_of_truth_choices_match_the_config_template():
-    # The template token in the shipped config is the only statement of what the field
-    # accepts; validating against a stale copy of it would reject a legitimate answer.
-    line = next(l for l in CONFIG.read_text(encoding="utf-8").split("\n")
-                if l.startswith("source_of_truth:"))
-    token = re.search(r"<(.+)>", line).group(1)
-    assert tuple(p.strip() for p in token.split("|")) == ip.SOURCE_OF_TRUTH_CHOICES
-
-
-def test_the_starter_skin_keeps_its_preamble_and_rendering_replaces_the_sentinel():
+def test_the_starter_skin_reads_as_empty_and_carries_no_worked_example():
     shipped = SKIN.read_text(encoding="utf-8")
     assert "Worked example" not in shipped
     assert shipped.count(ld.SKIN_EMPTY_MARKER) == 1
-    out = ip.render_skin(shipped, "water_policy_ke", RULES, "W")
-    assert out.startswith(shipped.split(ld.SKIN_EMPTY_MARKER)[0])
-    assert ld.SKIN_EMPTY_MARKER not in out
-    rendered = [m.group("body") for m in map(ip.RULE_LINE_RE.match, out.split("\n")) if m]
-    assert rendered == [r.strip() for r in RULES]
+    assert ld.skin_is_empty(SKIN)
+
+
+def test_the_walkthrough_config_is_the_template_filled_in():
+    template = CONFIG.read_text(encoding="utf-8")
+    filled = (EXAMPLE / "ledger.config.md").read_text(encoding="utf-8")
+    assert STATED.findall(filled) == STATED.findall(template)
+    comments = lambda text: [ln for ln in text.splitlines() if ln.startswith("#")]
+    assert comments(filled) == comments(template)
+
+
+def test_the_walkthrough_skin_holds_a_rule_line():
+    assert not ld.skin_is_empty(EXAMPLE / "skin_rules.md")
 
 
 def test_the_suites_starter_config_fixture_is_the_kits_config():

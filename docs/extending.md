@@ -34,27 +34,23 @@ per-project skin, so a universal fix benefits every subject.
 
 ## 1. Stand up a new subject (by hand)
 
-`skill-ledger-bootstrap` automates this in Claude Code. `ledger init` does steps 2 and 3 with no
-agent at all — it previews, asks, then makes one atomic write per file, and refuses rather than
-creating anything it could not un-make. It leaves `project_state` to you, so the strictness you end
-up with is always something you declared. The fully manual path below is four steps, and is what
-both of them write.
+`skill-ledger-bootstrap` automates this in Claude Code. By hand it is four steps.
 
 1. **Copy the kit** to a new folder and `git init`. Activate the commit gate once:
    `git config core.hooksPath .githooks`.
 2. **Fill `ledger.config.md`** — the only per-subject *config* file. Set `project_name`, `project_root`,
    `deliverable`, `source_of_truth`, `the_reader` (names the Mara reader), `source_types`,
-   `unpaywall_email`, and `gated_paths` (the prose dirs the citation gate covers). Flip
-   `project_state: configured` — which makes the project **strict by definition**: `ledger_doctor`
-   then requires `numeric_citations: block`, `provenance: required`,
-   `structure_layer: required`, `assessment_layer: required`. **Set those four in the same edit**
-   (paste a block from `python3 ledger_cli.py profiles strict-local`, or `release`) — otherwise
-   `ledger_doctor` reports `broken` at step 4. To run softer, stay `pristine`.
+   `unpaywall_email`, and `gated_paths` (the prose dirs the citation gate covers). Set
+   `skin_state: draft` and leave `project_state: pristine` for now: declaring `configured` while
+   the skin is a draft reads as `broken`.
 3. **Write the skin** — `content/_ledger/skin_rules.md` (subject-specific writing rules) and the
-   gated content dirs (`content/concept_notes/`, `content/literature_reviews/`). Rules given to
-   `ledger init --rule` land here and the project reads as `drafted` (gates lenient) until you
-   sharpen them and set `skin_state: confirmed`; a skin of filler would be worse than one that
-   admits it is empty.
+   gated content dirs (`content/concept_notes/`, `content/literature_reviews/`). Write one rule
+   per line, `- **W1** the rule`. While `skin_state: draft` the project reads as `drafted` (gates
+   lenient). Once you stand behind the rules, set `skin_state: confirmed` and
+   `project_state: configured` in one edit. `configured` makes the project **strict by
+   definition**: `ledger_doctor` then requires `numeric_citations: block`,
+   `provenance: required`, `structure_layer: required` and `assessment_layer: required`, and
+   blocks until all four are set. To run softer, do not declare `configured`.
 4. **Prove the loop** on one real source — fetch, extract, write the ledger, stamp, then cite.
    [`getting-started.md`](getting-started.md) runs this whole path, citation and commit included,
    on a shipped example source. Substitute `KEY` (a short source id) and `PMCID` (or use `--doi` /
@@ -73,9 +69,6 @@ both of them write.
    ```
 
    `python3 ledger_cli.py doctor` should now report `configured`.
-
-`python3 ledger_cli.py profiles` prints copy-paste posture blocks
-(`pristine`/`strict-local`/`release`) so you needn't set the 9 flags by hand.
 
 ## 2. Extend the interchange taxonomy
 
@@ -109,13 +102,13 @@ deterministic slug rule — no code, no schema enum, no gate. It is advisory.
 
 Every posture flows through the canonical registry `tools/postures.py`, and three tests fail if a
 consumer falls behind: `tests/test_postures.py` (the operator dashboard, the audit-pack checklist,
-the config template), `tests/test_ledger_cli.py` (the named profiles), and
+the config template), `tests/test_ledger_cli.py` (the CLI's posture table), and
 `tests/test_gate_parity.py` (pre-commit vs CI run the same gate).
 
 To add a posture `foo_layer`:
 1. Add `("foo_layer", "Foo layer", "required")` to `POSTURES` in `tools/postures.py`.
 2. Declare `foo_layer:` in `ledger.config.md` (the template and your project), and add the key to
-   each named profile in `ledger_cli.py`.
+   `POSTURE_DEFAULTS` and `POSTURE_CHOICES` in `ledger_cli.py`.
 3. Write `tools/check_foo.py` with a `foo_mode(config)` reader returning `off`/`warn`/`required`
    (copy an existing gate — they share `parse_config` and the off→skip / warn→report / required→fail
    contract; an empty layer must always pass).

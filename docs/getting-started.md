@@ -49,7 +49,9 @@ python3 -c 'import bs4, lxml, pypdf' 2>/dev/null \
   || { echo "walkthrough: install the intake libraries (pip install -r requirements.txt)" >&2; exit 1; }
 [ -z "$(git status --porcelain)" ] \
   || { echo "walkthrough: the checkout has uncommitted changes; use a fresh clone" >&2; exit 1; }
-grep -Eq '^project_state:[[:space:]]*pristine' ledger.config.md \
+{ [ ! -L ledger.config.md ] && [ ! -L content/_ledger/skin_rules.md ] \
+  && cmp -s ledger.config.md tests/fixtures/starter_ledger.config.md \
+  && grep -q '^_(empty — ' content/_ledger/skin_rules.md; } \
   || { echo "walkthrough: this project is already configured; use a fresh clone" >&2; exit 1; }
 git var GIT_AUTHOR_IDENT >/dev/null 2>&1 \
   || { echo "walkthrough: set git user.name and user.email first" >&2; exit 1; }
@@ -57,43 +59,22 @@ git var GIT_AUTHOR_IDENT >/dev/null 2>&1 \
 # 1. Activate the commit gate for this clone.
 git config core.hooksPath .githooks
 
-# 2. Describe the subject. init previews what it will write, then writes each file once.
-python3 ledger_cli.py init --yes \
-  --set project_name=repro_methods \
-  --set deliverable=report \
-  --set source_of_truth=markdown+quartz \
-  --set "the_reader=a methods reviewer new to the field" \
-  --set "source_types=peer-reviewed papers" \
-  --rule "Name the tool and version behind every reported result."
+# 2. Describe the subject. The example config is this kit's ledger.config.md filled in for the
+#    example source, with the strict gate postures set and the project declared configured. For
+#    your own subject, edit ledger.config.md by hand instead.
+cp tests/fixtures/walkthrough/ledger.config.md ledger.config.md
 
-# 3. Arm the strict gate postures.
-python3 ledger_cli.py config set profile strict-local --yes
-
-# 4. Declare the project configured and its writing rules confirmed. No tool writes these
-#    two values for you: they are your statement that the setup is finished. Editing the two
-#    lines in ledger.config.md by hand does the same as this snippet.
-python3 - <<'PY'
-import os
-import re
-from pathlib import Path
-
-config = Path("ledger.config.md")
-text = config.read_text(encoding="utf-8")
-text = re.sub(r"(?m)^project_state:(\s*)pristine\b", r"project_state:\1configured", text)
-text = re.sub(r"(?m)^skin_state:(\s*)\S.*$", r"skin_state:\1confirmed", text)
-staged = config.with_name(config.name + ".declare")
-staged.write_text(text, encoding="utf-8")
-os.replace(staged, config)
-PY
+# 3. Give the subject its writing rules: at least one line of the form "- **M1** the rule".
+cp tests/fixtures/walkthrough/skin_rules.md content/_ledger/skin_rules.md
 python3 ledger_cli.py doctor
 
-# 5. Put the source in literature/ under its key, and build the text layer the quotes are
+# 4. Put the source in literature/ under its key, and build the text layer the quotes are
 #    checked against. Raw sources and extracts are git-ignored; only the ledger is committed.
 SOURCE=tests/fixtures/walkthrough/sandve_2013.html
 cp -n "$SOURCE" literature/sandve_2013.html
 python3 literature/extract_text.py sandve_2013
 
-# 6. Write the ledger: who the source is, and the exact words you will rely on.
+# 5. Write the ledger: who the source is, and the exact words you will rely on.
 cat > literature/verified_claims/sandve_2013.md <<'MD'
 ---
 paper: "Sandve et al. (2013)"
@@ -117,11 +98,11 @@ verified_by: "walkthrough"
 **Location:** Rule 2 (Avoid Manual Data Manipulation Steps)
 MD
 
-# 7. Check the quote against the extract and stamp the result into the ledger: the hashes of
+# 6. Check the quote against the extract and stamp the result into the ledger: the hashes of
 #    the source, the extract and the quotes, and the verdict.
 python3 literature/verify_quotes.py --stamp
 
-# 8. Cite the claim in gated prose, and catalogue the note in the crosswalk.
+# 7. Cite the claim in gated prose, and catalogue the note in the crosswalk.
 cat > content/concept_notes/manual_steps.md <<'MD'
 # Manual steps
 
@@ -130,13 +111,17 @@ Sandve and colleagues advise changing data with programs rather than by hand, wh
 MD
 printf '| [[manual_steps]] | — | sandve_2013 | Rule 2 | draft |\n' >> content/crosswalk.md
 
-# 9. Run every gate, then commit: the pre-commit hook runs the same gates again.
+# 8. Run every gate, then commit: the pre-commit hook runs the same gates again.
 python3 ledger_cli.py check
 git add ledger.config.md content literature/verified_claims
 git commit -q -m "First verified source"
 )
 ```
 <!-- walkthrough:end -->
+
+In the example config, `project_state: configured` and `skin_state: confirmed` are your statement
+that the setup is finished. For your own subject, write them last, once the fields are filled and
+you stand behind the rules.
 
 `ledger check` should end with `nothing blocking`, its quote check `ok` and the corpus `present`.
 If `ledger` is installed (`pip install -e .`), `ledger check` and `python3 ledger_cli.py check`

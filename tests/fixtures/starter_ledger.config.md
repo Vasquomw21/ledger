@@ -93,8 +93,8 @@ skin_rules_file:     content/_ledger/skin_rules.md
 # sharpened (the project derives as 'drafted': set up, gates lenient); confirmed = these
 # are THIS subject's rules. Absent → ledger_doctor falls back to guessing from the file's
 # shape, which cannot tell your rules from a worked example carried by a skin copied
-# from an earlier kit — so a project that says which it has is believed over the guess. `ledger init` writes
-# 'draft'; only you set 'confirmed'.
+# from an earlier kit — so a project that says which it has is believed over the guess. Only you set
+# 'confirmed'.
 skin_state:          <draft | confirmed>
 writing_skill:       skill-ledger-write
 shared_with:         <solo | co-authors via git>

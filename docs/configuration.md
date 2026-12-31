@@ -4,46 +4,33 @@ Everything a project decides lives in one file, `ledger.config.md`. It is plain 
 Markdown: read it, diff it, edit it by hand. This page is the reference; the
 [README](../README.md) is the introduction.
 
-Run `ledger config effective` to see how your config is actually being read, `ledger doctor` for
-project health, and `ledger profiles` to print a whole coherent posture set you can paste in.
+Run `ledger config effective` to see how your config is actually being read, and `ledger doctor`
+for project health.
 
-## Setting up: `ledger init`
+## Setting up
 
-```
-ledger init [DIR] [--set key=value] [--rule TEXT] [--reconfigure] [--dry-run] [--yes]
-```
+Copy the kit, then edit two files by hand:
 
-Fills the per-subject fields below and, if you give it any rules, writes them into the subject
-skin. It previews both, asks, then makes one atomic write per file. Anything you do not answer it
-asks for; with no terminal to ask at, give it with `--set` and pass `--yes` — a pipe is never
-consent. Ctrl-C at any prompt abandons the run and writes nothing.
+1. `ledger.config.md`: fill the project identity fields below and, to make the project strict, set
+   the four [strict postures](#the-four-strict-postures).
+2. The skin (`skin_rules_file`): replace the `_(empty — …)_` line with your subject's writing rules,
+   one per line in the form `- **W1** the rule`. A file that keeps that line is read as empty.
+3. Once you stand behind the rules, set `skin_state: confirmed` and `project_state: configured`.
+4. `ledger doctor` says whether it all agrees; `ledger check` says which gates hold.
 
-**init replaces the kit's own scaffold and creates nothing.** A missing `ledger.config.md`, skin,
-or declared directory is a refusal, not something init makes for you: a file it created could not
-be un-made if a later step failed, and this kit never deletes. Everything it does write is
-therefore recoverable by putting the retained bytes back.
+A filled example of both files is in `tests/fixtures/walkthrough/`, and
+[getting-started](getting-started.md) uses it.
 
-**The skin is yours.** Once it holds rules, init never rewrites it — `--reconfigure` re-answers the
-config only.
-
-A first run lands `drafted`, and says so. Finishing it takes four more steps, which init prints:
-
-1. Sharpen the skin into rules you stand behind.
-2. Arm the gates: `ledger config set profile strict-local`.
-3. Declare it finished: set `skin_state: confirmed`, `project_state: configured`.
-4. Confirm it all agrees: `ledger doctor`.
-5. See which gates hold: `ledger check`.
-
-Step 2 is not bookkeeping. A configured project is strict by definition, and init adopts no
-postures on your behalf — so declaring it finished without arming the gates leaves a project
-`ledger doctor` rejects. The two halves are deliberately separate: adopting postures is a claim
-about how strict you want to be, declaring the state is a claim that the work is done, and neither
-should be inferred from the other.
+A line that is neither a comment nor `key: value` (`provenance required`, the colon dropped) is read
+by nothing, so the key falls to its kernel default. Write each key once: the
+gates read the last occurrence of a repeated key, and the download ladder reads the first
+`unpaywall_email`.
+`ledger config effective` shows what was read.
 
 ## Project identity
 
-Filled once, at setup. `ledger init` asks for the six marked ★ (`skill-ledger-bootstrap` is the
-Claude Code equivalent); the rest you edit directly.
+Filled once, at setup, by hand (`skill-ledger-bootstrap` does it in Claude Code). A configured
+project must fill the five marked ★.
 
 | key | what it is |
 | --- | --- |
@@ -53,7 +40,7 @@ Claude Code equivalent); the rest you edit directly.
 | ★ `source_of_truth` | where the prose finally lives; the citation gate reads Markdown only, so under `docx+python` the cited prose is written in `.md` and the build renders it |
 | ★ `the_reader` | who you are writing for — the skin rules turn on this |
 | ★ `source_types` | what counts as a primary source here |
-| ★ `unpaywall_email` | used by one rung of the download ladder (optional) |
+| `unpaywall_email` | used by one rung of the download ladder (optional) |
 | `skin_rules_file` | subject-specific writing rules (default `content/_ledger/skin_rules.md`) |
 | `writing_skill` | the optional Claude Code writing frontend (default `skill-ledger-write`) |
 | `shared_with` | solo, or co-authors via git |
@@ -82,15 +69,14 @@ of four states:
 | `broken` | what you declare contradicts what the files show. Blocks until they agree |
 
 **A configured project is strict by definition.** `ledger_doctor` runs at every gate and hard-fails
-a `configured` project that has not adopted all four strict postures
-(`numeric_citations: block`, `provenance: required`, `structure_layer: required`,
-`assessment_layer: required`). To run softer, a project must stay pristine or drafted — the point is
-that "configured but lax" cannot exist quietly.
+a `configured` project that has not adopted all
+[four strict postures](#the-four-strict-postures). To run softer, a project must stay pristine or
+drafted — the point is that "configured but lax" cannot exist quietly.
 
 `drafted` exists so a project can be *honestly* half-finished. A skin of filler is worse than a skin
-that admits it is empty, so declining to write rules is a supported answer, not a failure:
-`ledger init` records `skin_state: draft`, the project reads as `drafted`, and the gates stay
-lenient until you sharpen the rules and confirm them.
+that admits it is unfinished, so holding rules back from confirmation is a supported answer, not a
+failure: with `skin_state: draft` the project reads as `drafted`, and the gates stay lenient until
+you sharpen the rules and confirm them.
 
 Declaring `configured` while the config is half-filled — or while `skin_state` is still `draft` — is
 `broken`, and blocks. `confirmed` on a skin that does not exist is broken too: it is a claim about
@@ -174,16 +160,16 @@ Each gate reads one key. The kit's defaults are **not uniformly off**: five defa
 
 ### The four strict postures
 
-Required of any `configured` project. `claim_ids` is retired: every citation token names a declared
-claim, so there is nothing left for it to loosen, and `ledger_doctor` warns while a config still
-declares it.
+A `configured` project must set each of these to the value in the second column. `claim_ids` is
+retired: every citation token names a declared claim, so there is nothing left for it to loosen,
+and `ledger_doctor` warns while a config still declares it.
 
-| key | values | what it governs |
-| --- | --- | --- |
-| `numeric_citations` | `ignore` · `warn` · `block` | numeric/superscript styles (`[42]`, `method.⁵⁴`) cannot be mapped to a ledger without a references map, so they are detected, not resolved |
-| `provenance` | `off` · `warn` · `required` | must each ledger carry its source identity (`file`, `source_version`, `retrieved`, and a `doi`/`pmcid`/`url`) alongside its stamp? |
-| `structure_layer` | `off` · `optional` · `required` | must every claim-graph edge resolve cross-ledger and carry a resolvable `(grounded by #slug)`? |
-| `assessment_layer` | `off` · `optional` · `required` | must judgement records be sealed, grounded, and fresh? |
+| key | required | values | what it governs |
+| --- | --- | --- | --- |
+| `numeric_citations` | `block` | `ignore` · `warn` · `block` | numeric/superscript styles (`[42]`, `method.⁵⁴`) cannot be mapped to a ledger without a references map, so they are detected, not resolved |
+| `provenance` | `required` | `off` · `warn` · `required` | must each ledger carry its source identity (`file`, `source_version`, `retrieved`, and a `doi`/`pmcid`/`url`) alongside its stamp? |
+| `structure_layer` | `required` | `off` · `optional` · `required` | must every claim-graph edge resolve cross-ledger and carry a resolvable `(grounded by #slug)`? |
+| `assessment_layer` | `required` | `off` · `optional` · `required` | must judgement records be sealed, grounded, and fresh? |
 
 ### Opt-in postures
 
@@ -205,17 +191,6 @@ claim coverage. A config that sets one to `warn` or `required` is blocked by `le
 unrun. Any other value, or no line, says nothing, and so does `attestation_signers`, a path. Set
 the key to `off` or delete the line, or stay on the kit at tag `v0.3.0`, which runs all three.
 
-## Profiles
-
-A profile is a whole coherent posture set under one name. `ledger profiles <name>` prints the
-block; you paste it in. Nothing is auto-applied — a config edit is yours to make.
-
-| profile | for |
-| --- | --- |
-| `pristine` | the untouched starter kit — lax by design, nothing to prove yet |
-| `strict-local` | a configured subject: all four strict postures bite locally |
-| `release` | every gate required — a project shared with others |
-
 ## Reading your config back
 
 ```
@@ -233,61 +208,7 @@ declaring `configured` whose config or skin is unfinished — runs **lenient**, 
 of what its declaration promises. The report says so and prints `ledger doctor`'s diagnosis
 verbatim, rather than filing it under the same "nothing to prove yet" gloss a pristine kit gets.
 
-It then says which profile your postures sit closest to, and lists every difference. That is
-**description, not resolution**. There is no `profile:` field, so nothing is resolved *through* a
-profile: each posture resolves `explicit → kernel default` on its own, and the nearest-profile line
-is a summary computed afterwards. `project_state` is excluded from the comparison — it declares
-strictness rather than configuring a gate. Where a project sits equally close to two profiles, both
-are named rather than one picked.
-
 Read-only. It never edits `ledger.config.md`.
-
-## Adopting a profile
-
-```
-ledger config diff profile <name>          # what would change — read-only
-ledger config set profile <name>           # preview, confirm, then write
-```
-
-`set` previews the exact diff, asks, then makes one atomic write. Everything outside the changed
-values is preserved byte-for-byte — comments, padding, inline notes, a missing trailing newline, and
-the file's permissions. Re-running is a no-op. `--dry-run` previews without writing; `--yes` skips
-the prompt and is **required** when not run from a terminal, so a pipe or a CI job can never be
-mistaken for consent.
-
-**The write is bound to the diff you were shown.** If the file changes while you are deciding, the
-write is refused and you get a fresh preview — otherwise you would be consenting to one change and
-getting another.
-
-Two shapes of config are refused rather than edited, both because the file already means something
-other than it looks:
-
-- **a duplicated key** — readers keep the last occurrence, so editing one occurrence writes into an
-  ambiguity;
-- **a line that is neither a comment nor a `key: value` declaration** — `provenance required`, with
-  the colon dropped, is skipped by every reader, so the posture silently falls to its kernel default
-  while the line still reads as a declaration.
-
-Indented declarations are fine: every reader strips before parsing, so `  provenance: required` is
-read normally. Validation runs before anything is written, so a rejected change never reaches the
-disk and there is no partial write to undo.
-
-The write stages through a sibling file (`.ledger.config.md.ledger-new`) before an atomic swap. If
-something is already at that path, the write is refused and the file is left exactly as found —
-never opened, truncated, or removed for you. Deciding whether it is a leftover from an interrupted
-run or something of your own is your call, not the tool's.
-
-**`project_state` is never written.** A profile block carries it for you to paste once your config
-is genuinely finished; stamping `configured` onto a half-filled project makes `ledger doctor` report
-`broken`, and a broken project's gates run lenient while its config claims strictness. Adopt the
-postures with `set`, declare `project_state` yourself, then check the result with
-`ledger config effective`.
-
-The config is git-tracked: review an applied change with `git diff ledger.config.md`. To undo it,
-revert the value changes shown, or use `git restore -p ledger.config.md` to pick them out — a plain
-`git restore` would also discard any unrelated edits of your own in that file. `ledger profiles
-<name>` still prints a block to paste in by hand if you would rather not let a command touch the
-file at all.
 
 ## Where the gates run
 

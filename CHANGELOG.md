@@ -194,6 +194,20 @@ The old tool reads `attestation` from the config it is given, so it must be `req
 `signing.config.md` is a copy of your `ledger.config.md` kept for this check, because this kit
 blocks that setting in `ledger.config.md`.
 
+### Removed: setup commands and named profiles
+
+A project is set up by editing `ledger.config.md`; `docs/configuration.md` lists every key.
+
+- `ledger init`, `tools/init_plan.py` and `tools/init_apply.py` are removed; they remain at tag `v0.3.0`.
+- `ledger profiles` and the named profiles are removed; they remain at tag `v0.3.0`.
+- `ledger config diff` and `ledger config set` are removed, with `tools/config_edit.py`; they remain at tag `v0.3.0`.
+- Their tests, `tests/test_config_edit.py`, `tests/test_init_plan.py`, `tests/test_init_apply.py` and `tests/test_ledger_init.py`, are removed; they remain at tag `v0.3.0`.
+- `ledger init`, `ledger profiles` and any `ledger config` subcommand but `effective` exit 2 with one line.
+- `ledger config effective` is unchanged, except that it no longer names a nearest profile.
+- `ledger check` on a lenient project names the config lines to set instead of a profile.
+- The walkthrough in `docs/getting-started.md` copies a filled example config and writing-rules file
+  from `tests/fixtures/walkthrough/`.
+
 ### A retired setting switched on now blocks
 
 `attestation`, `units_layer` and `graph_coverage` set to `warn` or `required` (in any case, a `#`
@@ -215,6 +229,13 @@ not delete them); `tests/test_no_retired_files.py` fails and lists any still pre
 - `tests/test_check_units.py`
 - `tests/test_enumerate_units.py`
 - `tests/test_check_coverage.py`
+- `tools/config_edit.py`
+- `tools/init_plan.py`
+- `tools/init_apply.py`
+- `tests/test_config_edit.py`
+- `tests/test_init_plan.py`
+- `tests/test_init_apply.py`
+- `tests/test_ledger_init.py`
 
 ## 0.3.0
 

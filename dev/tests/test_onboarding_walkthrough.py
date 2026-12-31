@@ -121,6 +121,16 @@ def _run_record(project: Path) -> Path:
     return project / "literature" / "verified_claims" / "_runs" / f"{KEY}.run.json"
 
 
+def test_walkthrough_leaves_the_example_setup_the_doctor_accepts(walked):
+    examples = walked / "tests" / "fixtures" / "walkthrough"
+    for copied, installed in (("ledger.config.md", "ledger.config.md"),
+                              ("skin_rules.md", "content/_ledger/skin_rules.md")):
+        assert (walked / installed).read_bytes() == (examples / copied).read_bytes()
+    doctor = _run([sys.executable, "ledger_cli.py", "doctor"], walked)
+    assert doctor.returncode == 0, doctor.stdout + doctor.stderr
+    assert "configured" in doctor.stdout
+
+
 def test_walkthrough_verifies_stamps_cites_and_commits(walked):
     checked = _check(walked)
     assert checked.returncode == 0, checked.stdout + checked.stderr
@@ -350,6 +360,25 @@ def test_a_dirty_checkout_is_refused_before_any_write(tmp_path):
     refused = _walk(project)
     assert refused.returncode == 1
     assert "uncommitted changes" in refused.stderr
+    assert _snapshot(project) == before
+
+
+@pytest.mark.parametrize("rel, old, new", [
+    ("ledger.config.md", "project_name:", "# my subject\nproject_name:"),
+    ("content/_ledger/skin_rules.md", "_(empty — ", "- **W1** my own rule\n\n_(was empty — "),
+])
+def test_a_project_someone_has_begun_filling_is_refused(tmp_path, rel, old, new):
+    project = _fresh_clone(tmp_path / "begun")
+    path = project / rel
+    text = path.read_text(encoding="utf-8")
+    assert old in text
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+    for step in (["git", "add", "-A"], ["git", "commit", "-q", "-m", "my setup"]):
+        assert _run(step, project).returncode == 0, step
+    before = _snapshot(project)
+    refused = _walk(project)
+    assert refused.returncode == 1
+    assert "already configured" in refused.stderr
     assert _snapshot(project) == before
 
 

@@ -187,19 +187,13 @@ matrix, is in [`docs/integrity_framework.md`](docs/integrity_framework.md)):
 | **4 Validity** | conclusion doesn't follow · cherry-picking | **judged**, with `ledger inspect analysis` assistance — the frontier |
 | **5 Clarity** | opacity · undefined jargon | judged, enforced in the writing loop (the bored-reader test) |
 
-## 6. Posture profiles
+## 6. Postures
 
-A project's strictness is one config block. **Day to day you pick a named profile**, not nine
-flags. `ledger profiles <name>` prints the block to paste into `ledger.config.md`:
-
-- **pristine** — the untouched starter kit (lax by design; ships green).
-- **strict-local** — *configured ⟹ strict*: all four strict postures bite locally.
-- **release** — every gate required: a project shared with others.
-
-The underlying flags (`numeric_citations`, `provenance`, `structure_layer`,
-`assessment_layer`, `edge_assessments`, `selection_audit`, `source_flow`,
-`semantic_health`, `synthesis_claims`) remain available for fine control — see the appendix in
-`ledger.config.md`.
+A project's strictness is one config block, `ledger.config.md`: `numeric_citations`, `provenance`,
+`structure_layer`, `assessment_layer`, `edge_assessments`, `selection_audit`, `source_flow`,
+`semantic_health` and `synthesis_claims`. A configured project is strict by definition: the first
+four must be at their blocking values. `ledger config effective` shows how each is read, and
+[`docs/configuration.md`](docs/configuration.md) lists their values.
 
 ### Human-in-the-loop
 

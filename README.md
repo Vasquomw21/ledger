@@ -102,13 +102,11 @@ tests. It is not yet an installable tool.
 
 1. Copy this kit to a new folder and `git init`.
 2. Activate the commit gate once: `git config core.hooksPath .githooks`.
-3. Fill in `ledger.config.md` — `python3 ledger_cli.py init` interviews you and writes it (preview,
-   then confirm); `skill-ledger-bootstrap` does the same in Claude Code and proves the loop on one
-   real source; or edit it by hand
+3. Fill in `ledger.config.md` by hand; `skill-ledger-bootstrap` does it in Claude Code and proves
+   the loop on one real source
    ([`docs/extending.md`](docs/extending.md#1-stand-up-a-new-subject-by-hand)).
-4. Write the subject's rules into the skin, arm the gates (`python3 ledger_cli.py config set
-   profile strict-local`), set `skin_state: confirmed` and `project_state: configured`, then
-   confirm with `python3 ledger_cli.py doctor`
+4. Write the subject's rules into the skin, set the four strict postures, `skin_state: confirmed`
+   and `project_state: configured`, then confirm with `python3 ledger_cli.py doctor`
    ([`docs/configuration.md`](docs/configuration.md)). Until then the gates are lenient.
 5. Add sources and write. The gate refuses a citation to a quote that has not been checked.
 
@@ -130,7 +128,7 @@ One plain-Markdown file, `ledger.config.md`. The keys that matter most: `project
 enforces it), `skin_state` (`draft` until you stand behind the subject's writing rules, which reads
 as `drafted` and keeps the gates lenient — a half-finished project can say so), `gated_paths`, and a
 posture per gate (`off` / `warn` / `required`).
-`ledger profiles strict-local` prints a coherent set to paste in. Full reference:
+`ledger config effective` shows how the file is read. Full reference:
 [`docs/configuration.md`](docs/configuration.md).
 
 ## Where to go next

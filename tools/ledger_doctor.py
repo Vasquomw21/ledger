@@ -135,8 +135,7 @@ def is_placeholder(value: str) -> bool:
 
 
 def skin_text_is_empty(text: str) -> bool:
-    """The emptiness heuristic itself, so callers holding proposed skin text apply the
-    same test as callers holding a file."""
+    """The emptiness heuristic: the shipped sentinel, or no rule line."""
     if SKIN_EMPTY_MARKER in text:
         return True
     # A real skin has at least one rule line: "- **W1** …" / "**C1** …".
@@ -391,29 +390,10 @@ def retired_check_problems(config: dict[str, str]) -> list[str]:
 
 
 def semantic_blocking(config: dict[str, str], repo_root: Path) -> list[str]:
-    """Semantic staleness that BLOCKS — only under semantic_health: required. The single
-    statement of that rule, so a caller cannot read it differently from main()."""
+    """Semantic staleness that BLOCKS — only under semantic_health: required."""
     if semantic_mode(config) != "required":
         return []
     return semantic_staleness_problems(repo_root, config)
-
-
-def blocking_problems(config: dict[str, str], repo_root: Path) -> list[str]:
-    """Every reason a plain `ledger_doctor` run would fail, or [] — the WHOLE contract,
-    not merely the derived state.
-
-    A configured project is strict by definition, so a lax posture bundle fails here
-    exactly as it fails at every gate. A caller that read only diagnose() would accept a
-    project the real doctor rejects; main() renders this rather than restating it."""
-    always = retired_check_problems(config) + duplicate_ledger_problems(repo_root)
-    state, problems = diagnose(config, repo_root)
-    if state == "broken":
-        return always + problems
-    if state != "configured":
-        return always
-    return always + semantic_blocking(config, repo_root) + [
-        f"{key} is '{current}', set '{wanted}' so {why}"
-        for key, current, wanted, why in strict_posture_gaps(config)]
 
 
 def misnamed_ledger_problems(repo_root: Path) -> list[str]:

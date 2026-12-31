@@ -1,10 +1,8 @@
 # Tests for the ledger CLI dispatcher (ergonomics). No subprocess: we exercise the
-# pure routing/profile/demo-wiring logic and assert the dispatch table is consistent
+# pure routing/posture/demo-wiring logic and assert the dispatch table is consistent
 # with the tools actually on disk.
 import importlib
-import os
 import re
-import stat
 import sys
 from pathlib import Path
 
@@ -14,6 +12,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
 import ledger_cli as lc
+from ledger_doctor import strict_posture_gaps
 from postures import POSTURE_KEYS
 
 # Where each posture is really read. `ledger check` re-implements this resolution to
@@ -100,46 +99,6 @@ def test_demo_runs_every_precommit_gate():
     demo_tools = {Path(lc.DISPATCH[cmd]).stem for _l, cmd, _e in lc.DEMO_STEPS}
     assert gates - demo_tools == set(), \
         f"pre-commit gates missing from the demo tour: {sorted(gates - demo_tools)}"
-
-
-def test_profiles_list(capsys):
-    assert lc.main(["profiles"]) == 0
-    out = capsys.readouterr().out
-    assert "release" in out and "pristine" in out
-
-
-def test_profiles_named_prints_postures(capsys):
-    assert lc.main(["profiles", "release"]) == 0
-    out = capsys.readouterr().out
-    assert "selection_audit" in out and "required" in out
-
-
-def test_profiles_unknown_errors():
-    assert lc.main(["profiles", "no-such-profile"]) == 2
-
-
-def test_every_profile_sets_the_same_postures():
-    keys = [set(p) for p in lc.PROFILES.values()]
-    assert all(k == keys[0] for k in keys)      # no profile silently omits a posture
-
-
-def test_profiles_cover_every_registry_posture():
-    # A profile is a copy-paste config block; it must set every posture in the
-    # canonical registry (plus project_state), so none silently defaults.
-    for name, prof in lc.PROFILES.items():
-        assert set(prof) - {"project_state"} == set(POSTURE_KEYS), f"profile {name}"
-
-
-def test_configured_profiles_are_doctor_valid():
-    # configured ⟹ strict (ledger_doctor hard-fails otherwise): a profile that
-    # declares `configured` must set all four strict postures at their block value.
-    strict = {"numeric_citations": "block",
-              "provenance": "required", "structure_layer": "required",
-              "assessment_layer": "required"}
-    for name, prof in lc.PROFILES.items():
-        if prof.get("project_state") == "configured":
-            lax = {k: prof.get(k) for k, v in strict.items() if prof.get(k) != v}
-            assert not lax, f"configured profile {name} is doctor-invalid: {lax}"
 
 
 def _builder_argv(monkeypatch):
@@ -319,15 +278,6 @@ def test_posture_resolution_matches_the_real_gate_readers():
 def test_posture_choices_cover_every_registry_posture():
     assert set(lc.POSTURE_CHOICES) == set(POSTURE_KEYS)
     assert set(lc.POSTURE_DEFAULTS) == set(POSTURE_KEYS)
-
-
-def test_resolution_never_infers_a_profile_default():
-    # A config identical to `release` except for one absent posture must resolve that
-    # posture to the KERNEL default, never to release's value: no authoritative
-    # profile field exists, so inferring one and resolving through it is circular.
-    config = {k: v for k, v in lc.PROFILES["release"].items() if k != "selection_audit"}
-    assert lc.PROFILES["release"]["selection_audit"] == "required"
-    assert lc.effective_posture(config, "selection_audit") == "off"
 
 
 # --- exit normalisation ------------------------------------------------------
@@ -624,7 +574,7 @@ def test_check_gives_exactly_one_next_action(project, green, monkeypatch, capsys
 
 def test_next_action_names_a_command_that_exists(project, green, monkeypatch, capsys):
     # A next action pointing at an unimplemented verb is worse than none.
-    known = set(lc.DISPATCH) | set(lc.PROFILES) | {"profiles", "check", "demo", "inspect"}
+    known = set(lc.DISPATCH) | {"check", "demo", "inspect"}
     verb_re = re.compile(r"`ledger ([a-z-]+)")
     for strict in (False, True):
         monkeypatch.setattr(lc, "_is_strict", lambda config, root, s=strict: s)
@@ -650,7 +600,17 @@ def test_lenient_green_project_is_pointed_at_strictness(project, green, monkeypa
     monkeypatch.setattr(lc, "_is_strict", lambda config, root: False)
     green()
     assert lc.main(["check", str(project(corpus=True))]) == 0
-    assert "strict-local" in capsys.readouterr().out
+    nxt = [ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("Next:")]
+    assert len(nxt) == 1 and "ledger.config.md" in nxt[0]
+    for line in ("numeric_citations: block", "provenance: required",
+                 "structure_layer: required", "assessment_layer: required",
+                 "skin_state: confirmed", "project_state: configured"):
+        assert line in nxt[0], line
+
+
+def test_the_lines_the_next_action_names_leave_no_strict_gap():
+    named = dict(line.split(": ") for line in lc.STRICT_LINES)
+    assert strict_posture_gaps(named) == []
 
 
 def test_strict_green_project_is_pointed_at_judgement(project, green, monkeypatch, capsys):
@@ -971,11 +931,11 @@ def test_inspect_really_runs_from_a_subdirectory(args):
 
 @pytest.mark.parametrize("argv", [
     ["check", "--help"], ["check", "-h"],
-    ["inspect", "--help"], ["demo", "--help"], ["profiles", "--help"],
+    ["inspect", "--help"], ["demo", "--help"], ["config", "--help"],
 ])
 def test_every_cli_owned_verb_honours_the_help_footer(argv, capsys):
     # The top-level help ends with "Run a subcommand with --help for its own options."
-    # The routed tools get that from argparse; these four are implemented here, so the
+    # The routed tools get that from argparse; these are implemented here, so the
     # promise is only true if they answer it themselves.
     assert lc.main(argv) == 0, argv
     assert argv[0] in capsys.readouterr().out
@@ -1012,11 +972,10 @@ def test_usage_advertises_inspect_rather_than_the_flat_gate_verbs():
 
 
 def test_usage_does_not_advertise_unimplemented_workflow_verbs():
-    # A verb is advertised only once Ledger can complete what it promises. `init` now
-    # can, so it is advertised; the rest stay out until they work.
-    for verb in ("ledger add", "ledger review", "ledger publish"):
+    # A verb is advertised only once Ledger can complete what it promises.
+    for verb in ("ledger add", "ledger review", "ledger publish", "ledger init",
+                 "ledger profiles", "config diff", "config set"):
         assert verb not in lc.USAGE, verb
-    assert "ledger init" in lc.USAGE
 
 
 def test_unimplemented_workflow_verbs_are_not_routed():
@@ -1079,39 +1038,6 @@ def test_resolve_posture_marks_origin():
 def test_resolve_posture_strips_comments_and_case():
     assert lc.resolve_posture({"structure_layer": "REQUIRED  # why"},
                               "structure_layer").value == "required"
-
-
-def test_profile_differences_is_empty_for_its_own_profile():
-    for name, prof in lc.PROFILES.items():
-        assert lc.profile_differences(prof, name) == [], name
-
-
-def test_profile_differences_ignores_project_state():
-    # Same postures as pristine, opposite project_state ⇒ still zero differences.
-    config = dict(lc.PROFILES["pristine"], project_state="configured")
-    assert lc.profile_differences(config, "pristine") == []
-
-
-def test_nearest_profile_is_fewest_differing_postures():
-    config = dict(lc.PROFILES["release"], edge_assessments="off")   # 1 away from release
-    assert lc.nearest_profiles(config) == (["release"], 1)
-
-
-def test_nearest_profile_reports_every_co_nearest_on_a_tie(monkeypatch):
-    # A tie must not silently pick a winner: equidistant means it resembles neither.
-    # Synthetic profiles, so the assertion does not depend on the real tables.
-    baseline = {k: lc.POSTURE_DEFAULTS[k] for k in lc.POSTURE_KEYS}
-    a = dict(baseline, structure_layer="off")  # 1 away from baseline
-    b = dict(baseline, provenance="off")       # also 1 away
-    monkeypatch.setattr(lc, "PROFILES", {"a": a, "b": b})
-    assert lc.nearest_profiles(baseline) == (["a", "b"], 1)
-
-
-def test_nearest_profiles_is_deterministic_and_ordered():
-    config = {"structure_layer": "off"}
-    assert lc.nearest_profiles(config) == lc.nearest_profiles(config)
-    names, _ = lc.nearest_profiles(config)
-    assert names == [n for n in lc.PROFILES if n in names]   # declaration order
 
 
 def test_config_effective_reports_state_and_every_posture(project, capsys):
@@ -1180,11 +1106,10 @@ def test_config_effective_reports_strictness_from_the_predicate(project, monkeyp
     assert not re.search(r"Gates run:\s+strict", out)
 
 
-def test_config_effective_says_resemblance_is_descriptive(project, capsys):
+def test_config_effective_compares_with_no_profile(project, capsys):
     root = project(config=STRICT_CONFIG)
-    lc.main(["config", "effective", str(root)])
-    out = capsys.readouterr().out
-    assert "descriptive" in out and "No `profile:` field exists" in out
+    assert lc.main(["config", "effective", str(root)]) == 0
+    assert "profile" not in capsys.readouterr().out.replace(str(root), "")
 
 
 def test_config_effective_never_writes(project):
@@ -1198,12 +1123,6 @@ def test_config_effective_on_a_non_project_is_2(tmp_path):
     assert lc.main(["config", "effective", str(tmp_path)]) == 2
 
 
-def test_config_needs_a_known_subcommand(project, monkeypatch, capsys):
-    monkeypatch.setattr(lc, "_project_root", lambda: project())
-    assert lc.main(["config"]) == 2
-    assert "effective" in capsys.readouterr().err
-
-
 def test_config_effective_rejects_stray_arguments(project, monkeypatch):
     monkeypatch.setattr(lc, "_project_root", lambda: project(config=STRICT_CONFIG))
     assert lc.main(["config", "effective", ".", "extra"]) == 2
@@ -1213,267 +1132,22 @@ def test_config_effective_is_in_the_help():
     assert "config effective" in lc.USAGE
 
 
-# --- `ledger config diff|set profile <name>` -----------------------------------
-# The mutation surface (primitives: test_config_edit.py). Preview matches the write,
-# consent is required, and every refusal leaves the file untouched.
-
-@pytest.fixture
-def real_config(tmp_path):
-    """A project carrying the starter ledger.config.md, so byte-preservation is asserted
-    against the real template rather than a convenient stub. The fixture copy is used
-    because a configured project's own config is no longer the template."""
-    (tmp_path / "content").mkdir()
-    (tmp_path / "literature" / "verified_claims").mkdir(parents=True)
-    target = tmp_path / "ledger.config.md"
-    target.write_text((REPO_ROOT / "tests" / "fixtures" / "starter_ledger.config.md")
-                      .read_text(encoding="utf-8"), encoding="utf-8")
-    return tmp_path
-
-
-def _tty(monkeypatch, is_tty, reply=""):
-    monkeypatch.setattr(sys.stdin, "isatty", lambda: is_tty)
-    monkeypatch.setattr("builtins.input", lambda _prompt="": reply)
-
-
-def test_profile_updates_never_writes_project_state():
-    # Materialising it onto a half-filled project makes doctor report `broken`:
-    # declared strict, gates lenient.
-    for name in lc.PROFILES:
-        assert "project_state" not in lc.profile_updates(name), name
-        assert set(lc.profile_updates(name)) == set(lc.POSTURE_KEYS), name
-
-
-def test_config_diff_is_read_only(real_config, capsys):
-    before = (real_config / "ledger.config.md").read_bytes()
-    assert lc.main(["config", "diff", "profile", "release", str(real_config)]) == 0
-    assert (real_config / "ledger.config.md").read_bytes() == before
-    out = capsys.readouterr().out
-    assert "structure_layer" in out and "Nothing was written" in out
-
-
-def test_config_effective_names_the_profile_it_was_set_to(real_config, capsys):
-    lc.main(["config", "set", "profile", "release", str(real_config), "--yes"])
-    capsys.readouterr()
-    assert lc.main(["config", "effective", str(real_config)]) == 0
-    assert "release" in capsys.readouterr().out
-
-
-def test_config_diff_on_an_already_matching_project(real_config, capsys):
-    lc.main(["config", "set", "profile", "release", str(real_config), "--yes"])
-    capsys.readouterr()
-    assert lc.main(["config", "diff", "profile", "release", str(real_config)]) == 0
-    assert "nothing to change" in capsys.readouterr().out
-
-
-def test_config_set_dry_run_writes_nothing(real_config, capsys):
-    before = (real_config / "ledger.config.md").read_bytes()
-    assert lc.main(["config", "set", "profile", "release", str(real_config),
-                    "--dry-run"]) == 0
-    assert (real_config / "ledger.config.md").read_bytes() == before
-    assert "--dry-run: nothing was written." in capsys.readouterr().out
-
-
-def test_config_set_refuses_without_consent_when_not_a_terminal(real_config, monkeypatch,
-                                                                capsys):
-    # A pipe or a CI job is never consent: nobody is looking at the preview.
-    _tty(monkeypatch, False)
-    before = (real_config / "ledger.config.md").read_bytes()
-    assert lc.main(["config", "set", "profile", "release", str(real_config)]) == 2
-    assert (real_config / "ledger.config.md").read_bytes() == before
-    assert "--yes" in capsys.readouterr().err
-
-
-def test_config_set_declined_at_the_prompt_writes_nothing(real_config, monkeypatch,
-                                                          capsys):
-    _tty(monkeypatch, True, reply="n")
-    before = (real_config / "ledger.config.md").read_bytes()
-    assert lc.main(["config", "set", "profile", "release", str(real_config)]) == 0
-    assert (real_config / "ledger.config.md").read_bytes() == before
-    assert "Not applied." in capsys.readouterr().out
-
-
-@pytest.mark.parametrize("reply", ["y", "yes", "Y", "YES"])
-def test_config_set_accepted_at_the_prompt_applies(real_config, monkeypatch, reply):
-    _tty(monkeypatch, True, reply=reply)
-    assert lc.main(["config", "set", "profile", "release", str(real_config)]) == 0
-    config = lc._parse_config(real_config)
-    assert config["structure_layer"] == "required"
-
-
-@pytest.mark.parametrize("reply", ["", "n", "no", "later", "Ynot"])
-def test_only_an_explicit_yes_counts_as_consent(real_config, monkeypatch, reply):
-    # Bare Enter must not apply: the prompt is [y/N], so the default is refusal.
-    _tty(monkeypatch, True, reply=reply)
-    before = (real_config / "ledger.config.md").read_bytes()
-    assert lc.main(["config", "set", "profile", "release", str(real_config)]) == 0
-    assert (real_config / "ledger.config.md").read_bytes() == before
-
-
-def test_config_set_yes_applies_and_matches_the_profile(real_config, capsys):
-    assert lc.main(["config", "set", "profile", "release", str(real_config),
-                    "--yes"]) == 0
-    assert "Applied 9 change(s)" in capsys.readouterr().out
-    config = lc._parse_config(real_config)
-    for key, value in lc.profile_updates("release").items():
-        assert lc.effective_posture(config, key) == value, key
-
-
-def test_config_set_leaves_project_state_alone(real_config):
-    before = lc._parse_config(real_config)["project_state"]
-    lc.main(["config", "set", "profile", "release", str(real_config), "--yes"])
-    assert lc._parse_config(real_config)["project_state"] == before == "pristine"
-
-
-def test_config_set_preserves_every_comment_and_the_line_count(real_config):
-    raw = (real_config / "ledger.config.md").read_text()
-    lc.main(["config", "set", "profile", "release", str(real_config), "--yes"])
-    after = (real_config / "ledger.config.md").read_text()
-    comments = lambda t: [l for l in t.split("\n") if l.lstrip().startswith("#")]
-    assert comments(raw) == comments(after)
-    assert len(raw.split("\n")) == len(after.split("\n"))    # nothing appended
-
-
-def test_config_set_is_idempotent(real_config, capsys):
-    lc.main(["config", "set", "profile", "release", str(real_config), "--yes"])
-    capsys.readouterr()
-    stamp = (real_config / "ledger.config.md").stat().st_mtime_ns
-    assert lc.main(["config", "set", "profile", "release", str(real_config),
-                    "--yes"]) == 0
-    assert "nothing to change" in capsys.readouterr().out
-    assert (real_config / "ledger.config.md").stat().st_mtime_ns == stamp
-
-
-def test_config_set_refuses_a_file_edited_during_confirmation(real_config, monkeypatch,
-                                                              capsys):
-    # The user reads the preview, then something else writes the file before they answer.
-    # Applying anyway would write a change nobody approved.
-    path = real_config / "ledger.config.md"
-
-    def edit_then_confirm(_prompt):
-        path.write_text(path.read_text().replace("structure_layer:     optional",
-                                                 "structure_layer:     off"),
-                        encoding="utf-8")
-        return True
-
-    monkeypatch.setattr(lc, "_confirm", edit_then_confirm)
-    assert lc.main(["config", "set", "profile", "release", str(real_config)]) == 2
-    assert "changed after the preview" in capsys.readouterr().err
-    assert lc._parse_config(real_config)["structure_layer"] == "off"   # left as found
-
-
-def test_config_set_preserves_permissions(real_config):
-    path = real_config / "ledger.config.md"
-    os.chmod(path, 0o600)
-    assert lc.main(["config", "set", "profile", "release", str(real_config),
-                    "--yes"]) == 0
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
-
-
-def test_config_set_refuses_an_occupied_staging_path(real_config, capsys):
-    edit = lc._kit_import("config_edit")
-    path = real_config / "ledger.config.md"
-    stale = edit.temp_path(path)
-    stale.write_text("not ours", encoding="utf-8")
-    before = path.read_bytes()
-
-    assert lc.main(["config", "set", "profile", "release", str(real_config),
-                    "--yes"]) == 2
-
-    assert "already occupied" in capsys.readouterr().err
-    assert stale.read_text() == "not ours"
-    assert path.read_bytes() == before
-
-
-def test_config_set_never_writes_through_a_symlinked_staging_path(real_config, capsys):
-    edit = lc._kit_import("config_edit")
-    path = real_config / "ledger.config.md"
-    victim = real_config / "victim.txt"
-    victim.write_text("unrelated", encoding="utf-8")
-    os.symlink(victim, edit.temp_path(path))
-    before = path.read_bytes()
-
-    assert lc.main(["config", "set", "profile", "release", str(real_config),
-                    "--yes"]) == 2
-
-    assert victim.read_text() == "unrelated"
-    assert path.read_bytes() == before
-
-
-def test_config_set_refuses_a_malformed_config(real_config, capsys):
-    path = real_config / "ledger.config.md"
-    path.write_text(path.read_text() + "source_flow warn\n", encoding="utf-8")
-    before = path.read_bytes()
-    assert lc.main(["config", "set","profile", "release", str(real_config),
-                    "--yes"]) == 2
-    assert path.read_bytes() == before
-    assert "neither a comment nor" in capsys.readouterr().err
-
-
-def test_config_diff_reports_a_malformed_config(real_config, capsys):
-    path = real_config / "ledger.config.md"
-    path.write_text(path.read_text() + "source_flow warn\n", encoding="utf-8")
-    assert lc.main(["config", "diff","profile", "release", str(real_config)]) == 2
-    assert "neither a comment nor" in capsys.readouterr().err
-
-
-def test_config_set_refuses_a_config_with_duplicate_keys(real_config, capsys):
-    path = real_config / "ledger.config.md"
-    path.write_text(path.read_text() + "structure_layer: off\n", encoding="utf-8")
-    before = path.read_bytes()
-    assert lc.main(["config", "set", "profile", "release", str(real_config),
-                    "--yes"]) == 2
-    assert path.read_bytes() == before
-    assert "declared more than once" in capsys.readouterr().err
-
-
-def test_the_preview_matches_what_is_written(real_config, capsys):
-    # A preview describing a different change from the write is worse than none.
-    lc.main(["config", "diff", "profile", "strict-local", str(real_config)])
-    previewed = capsys.readouterr().out
-    added = {l[1:].split(":")[0] for l in previewed.split("\n")
-             if l.startswith("+") and not l.startswith("+++")}
-    lc.main(["config", "set", "profile", "strict-local", str(real_config), "--yes"])
-    capsys.readouterr()
-    raw = (real_config / "ledger.config.md").read_text()
-    for key in added:
-        assert f"{key}:" in raw
-    config = lc._parse_config(real_config)
-    for key, value in lc.profile_updates("strict-local").items():
-        assert lc.effective_posture(config, key) == value, key
-
+# --- setup commands the CLI does not have -----------------------------------------
 
 @pytest.mark.parametrize("argv", [
-    ["config", "set"],                              # no target
-    ["config", "set", "profile"],                   # no name
-    ["config", "set", "profile", "no-such"],        # unknown profile
-    ["config", "set", "key", "claim_ids"],          # unknown target kind
-    ["config", "diff", "profile", "no-such"],
-    ["config", "diff"],
+    ["init"], ["init", "--help"], ["init", ".", "--yes"],
+    ["profiles"], ["profiles", "release"], ["profiles", "--help"],
+    ["config"], ["config", "diff"], ["config", "diff", "profile", "release"],
+    ["config", "set", "profile", "release", "--yes"], ["config", "no-such"],
 ])
-def test_malformed_profile_commands_exit_2(real_config, monkeypatch, argv):
-    monkeypatch.setattr(lc, "_project_root", lambda: real_config)
-    before = (real_config / "ledger.config.md").read_bytes()
+def test_a_setup_command_exits_2_with_one_line_naming_the_file(argv, project, monkeypatch,
+                                                               capsys):
+    root = project(config=STRICT_CONFIG)
+    monkeypatch.setattr(lc, "_project_root", lambda: root)
+    before = (root / "ledger.config.md").read_bytes()
     assert lc.main(argv) == 2
-    assert (real_config / "ledger.config.md").read_bytes() == before
-
-
-def test_unknown_option_is_rejected_rather_than_ignored(real_config, monkeypatch):
-    monkeypatch.setattr(lc, "_project_root", lambda: real_config)
-    before = (real_config / "ledger.config.md").read_bytes()
-    assert lc.main(["config", "set", "profile", "release", "--force"]) == 2
-    assert (real_config / "ledger.config.md").read_bytes() == before
-
-
-def test_config_set_on_a_non_project_is_2(tmp_path):
-    assert lc.main(["config", "set", "profile", "release", str(tmp_path)]) == 2
-
-
-def test_config_profile_verbs_are_in_the_help():
-    assert "config diff profile" in lc.USAGE and "config set profile" in lc.USAGE
-
-
-@pytest.mark.parametrize("argv", [["config", "diff", "--help"],
-                                  ["config", "set", "--help"]])
-def test_profile_verbs_have_help(argv, capsys):
-    assert lc.main(argv) == 0
-    assert "profile" in capsys.readouterr().out
+    out = capsys.readouterr()
+    assert out.out == ""
+    assert len(out.err.splitlines()) == 1
+    assert "ledger.config.md" in out.err and "docs/configuration.md" in out.err
+    assert (root / "ledger.config.md").read_bytes() == before

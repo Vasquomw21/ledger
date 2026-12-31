@@ -87,7 +87,7 @@ def test_shell_comments_are_read():
 def test_the_checker_does_not_police_its_own_watchlist():
     assert cc.exempt("dev/check_comments.py")
     assert cc.exempt(REPO_ROOT / "tests" / "test_comment_discipline.py")
-    assert not cc.exempt("tools/init_plan.py")
+    assert not cc.exempt("tools/ledger_doctor.py")
 
 
 def _run(*args, stdin=None):

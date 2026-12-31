@@ -268,7 +268,6 @@ def test_a_switched_on_retired_check_blocks(tmp_path, capsys, key, value, config
     assert _run_main(proj) == 1
     err = capsys.readouterr().err
     assert f"[ERROR] {key}" in err and "v0.3.0" in err
-    assert ld.blocking_problems(ld.parse_config(proj / "ledger.config.md"), proj)
 
 
 @pytest.mark.parametrize("line", NOT_SWITCHED_ON)
@@ -491,8 +490,6 @@ def test_a_misnamed_ledger_is_named_but_does_not_block(tmp_path):
     claims.mkdir(parents=True)
     (claims / "TEMPLATE.md").write_text("---\n---\n", encoding="utf-8")
     (claims / "A.md").write_text("---\n---\n", encoding="utf-8")
-    config = ld.parse_config(proj / "ledger.config.md")
-    assert ld.blocking_problems(config, proj) == []
     assert "rename it a.md" in ld.misnamed_ledger_problems(proj)[0]
     assert _run_main(proj) == 0
 
@@ -504,8 +501,7 @@ def test_one_document_ledgered_twice_blocks_even_a_pristine_project(tmp_path):
     (claims / "smith_2020.md").write_text('---\ndoi: "10.1/ABC"\n---\n', encoding="utf-8")
     (claims / "smyth_2020.md").write_text(
         '---\ndoi: "https://doi.org/10.1/abc"\n---\n', encoding="utf-8")
-    config = ld.parse_config(proj / "ledger.config.md")
-    problems = ld.blocking_problems(config, proj)
+    problems = ld.duplicate_ledger_problems(proj)
     assert len(problems) == 1
     assert "smith_2020.md and smyth_2020.md describe the same document" in problems[0]
     assert _run_main(proj) == 1

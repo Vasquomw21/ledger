@@ -320,12 +320,6 @@ def _entry_status(prefix: str, root: Path) -> tuple[Scope | None, str | None]:
     return scope, None if targets else "does not exist in the project"
 
 
-def refused_reason(prefix: str, root: Path) -> str | None:
-    """Why the gate refuses to read this entry, or None if it reads it (written or not)."""
-    scope, reason = _entry_status(prefix, root)
-    return reason if scope is None else None
-
-
 def gated_scopes(prefixes: list[str], root: Path) -> list[Scope]:
     """Every entry read once, the same way for scope, discovery and the doctor: a plain
     path from the root, through no link, its folders matched on disk with case ignored.
